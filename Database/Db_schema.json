@@ -1,0 +1,151 @@
+{
+  "database": "postgresql",
+  "extension": "vector",
+  "tables": {
+    "pdf_parents": {
+      "columns": {
+        "id": {
+          "type": "bigserial",
+          "primary_key": true
+        },
+        "document_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "document_hash": {
+          "type": "text",
+          "nullable": false
+        },
+        "parent_index": {
+          "type": "integer",
+          "nullable": false
+        },
+        "content": {
+          "type": "text",
+          "nullable": false
+        }
+      }
+    },
+    "pdf_chunks": {
+      "columns": {
+        "id": {
+          "type": "bigserial",
+          "primary_key": true
+        },
+        "chunk": {
+          "type": "text",
+          "nullable": false
+        },
+        "document_key": {
+          "type": "text",
+          "nullable": true
+        },
+        "document_hash": {
+          "type": "text",
+          "nullable": true
+        },
+        "parent_id": {
+          "type": "bigint",
+          "nullable": true,
+          "references": "pdf_parents.id",
+          "on_delete": "cascade"
+        },
+        "embedding": {
+          "type": "vector",
+          "nullable": false
+        }
+      }
+    },
+    "business_data": {
+      "columns": {
+        "record_type": {
+          "type": "text",
+          "primary_key_part": true
+        },
+        "record_key": {
+          "type": "text",
+          "primary_key_part": true
+        },
+        "data": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "updated_at": {
+          "type": "timestamptz",
+          "nullable": false
+        }
+      }
+    },
+    "appointments": {
+      "columns": {
+        "id": {
+          "type": "bigserial",
+          "primary_key": true
+        },
+        "customer_name": {
+          "type": "text",
+          "nullable": false
+        },
+        "phone": {
+          "type": "text",
+          "nullable": false
+        },
+        "laptop_model": {
+          "type": "text",
+          "nullable": false
+        },
+        "issue": {
+          "type": "text",
+          "nullable": false
+        },
+        "preferred_date": {
+          "type": "date",
+          "nullable": false
+        },
+        "preferred_time": {
+          "type": "time",
+          "nullable": false
+        },
+        "status": {
+          "type": "text",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        }
+      }
+    },
+    "agent_conversations": {
+      "columns": {
+        "conversation_id": {
+          "type": "uuid",
+          "primary_key": true
+        },
+        "state": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "updated_at": {
+          "type": "timestamptz",
+          "nullable": false
+        }
+      }
+    }
+  },
+  "sql": [
+    "CREATE EXTENSION IF NOT EXISTS vector;",
+    "CREATE TABLE IF NOT EXISTS pdf_parents (id bigserial PRIMARY KEY, document_key text NOT NULL, document_hash text NOT NULL, parent_index integer NOT NULL, content text NOT NULL, UNIQUE (document_key, document_hash, parent_index));",
+    "CREATE TABLE IF NOT EXISTS pdf_chunks (id bigserial PRIMARY KEY, document_key text NOT NULL, document_hash text NOT NULL, parent_id bigint NOT NULL REFERENCES pdf_parents(id) ON DELETE CASCADE, chunk text NOT NULL, embedding vector NOT NULL);",
+    "ALTER TABLE pdf_chunks ADD COLUMN IF NOT EXISTS document_key text;",
+    "ALTER TABLE pdf_chunks ADD COLUMN IF NOT EXISTS document_hash text;",
+    "ALTER TABLE pdf_chunks ADD COLUMN IF NOT EXISTS parent_id bigint REFERENCES pdf_parents(id) ON DELETE CASCADE;",
+    "CREATE TABLE IF NOT EXISTS business_data (record_type text NOT NULL CHECK (record_type IN ('offer', 'today', 'working_hours')), record_key text NOT NULL, data jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (record_type, record_key));",
+    "CREATE TABLE IF NOT EXISTS appointments (id bigserial PRIMARY KEY, customer_name text NOT NULL, phone text NOT NULL, laptop_model text NOT NULL, issue text NOT NULL, preferred_date date NOT NULL, preferred_time time NOT NULL, status text NOT NULL DEFAULT 'requested', created_at timestamptz NOT NULL DEFAULT now());",
+    "CREATE TABLE IF NOT EXISTS agent_conversations (conversation_id uuid PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());"
+  ]
+}

@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f3f6fb" />
+    <title>Pranav Repair Centre | Service Desk</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="#" data-page="overview" aria-label="Pranav Repair Centre home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path d="M4 16.5h16M6 16.5V6.8A1.8 1.8 0 0 1 7.8 5h8.4A1.8 1.8 0 0 1 18 6.8v9.7M3 19h18" />
+            </svg>
+          </span>
+          <span class="brand-copy">
+            <strong>Pranav Repair</strong>
+            <small>Service desk</small>
+          </span>
+        </a>
+
+        <div class="sidebar-label">WORKSPACE</div>
+        <nav class="side-nav" aria-label="Main navigation">
+          <button class="nav-item active" data-page="overview">
+            <span class="nav-icon">⌂</span><span>Overview</span>
+          </button>
+          <button class="nav-item" data-page="business">
+            <span class="nav-icon">▦</span><span>Business manager</span>
+            <span class="nav-count" id="navOfferCount">—</span>
+          </button>
+          <button class="nav-item" data-page="appointments">
+            <span class="nav-icon">▣</span><span>Appointments</span>
+          </button>
+          <div class="sidebar-label sidebar-label-spaced">CUSTOMER TOOLS</div>
+          <button class="nav-item" data-page="crm">
+            <span class="nav-icon">◉</span><span>Customer CRM</span>
+            <span class="nav-badge demo-badge">DEMO</span>
+          </button>
+          <button class="nav-item" data-page="owner-chat">
+            <span class="nav-icon">▤</span><span>Owner chat</span>
+            <span class="nav-badge demo-badge">DEMO</span>
+          </button>
+          <button class="nav-item" data-page="simulator">
+            <span class="nav-icon">✳</span><span>Bot simulator</span>
+          </button>
+          <button class="nav-item" data-page="broadcasts">
+            <span class="nav-icon">◢</span><span>Broadcasts</span>
+            <span class="nav-badge soon-badge">SOON</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-bottom">
+          <div class="connection-card">
+            <div class="connection-heading">
+              <span class="status-dot" id="sidebarStatusDot"></span>
+              <strong id="sidebarStatusText">Checking API</strong>
+            </div>
+            <p id="sidebarStatusDetail">Connecting to your business data</p>
+            <button class="text-button" data-action="settings">Configure connection <span>→</span></button>
+          </div>
+          <div class="profile-row">
+            <span class="avatar avatar-owner">P</span>
+            <span class="profile-copy"><strong>Repair desk</strong><small>Administrator</small></span>
+            <button class="icon-button subtle" data-action="settings" aria-label="Open settings">···</button>
+          </div>
+        </div>
+      </aside>
+
+      <div class="main-column">
+        <header class="topbar">
+          <div class="mobile-brand">
+            <span class="brand-mark small-mark" aria-hidden="true">P</span>
+            <strong>Pranav Repair</strong>
+          </div>
+          <div class="breadcrumbs"><span>Workspace</span><span class="crumb-slash">/</span><strong id="pageCrumb">Overview</strong></div>
+          <div class="topbar-actions">
+            <span class="api-pill" id="apiPill"><span class="status-dot"></span><span>Checking connection</span></span>
+            <button class="icon-button" data-action="refresh" aria-label="Refresh business data" title="Refresh">↻</button>
+            <button class="settings-button" data-action="settings"><span>⚙</span> Settings</button>
+          </div>
+        </header>
+
+        <main class="content">
+          <section class="page active" data-view="overview">
+            <div class="page-heading heading-with-action">
+              <div>
+                <p class="eyebrow" id="dayLabel">SERVICE DESK</p>
+                <h1 id="greeting">Hello, Pranav <span class="wave">✦</span></h1>
+                <p class="page-subtitle">A clear view of your shop, offers, and customer touchpoints.</p>
+              </div>
+              <button class="button button-primary" data-page="appointments"><span>＋</span> New appointment request</button>
+            </div>
+
+            <div class="stat-grid">
+              <article class="stat-card">
+                <div class="stat-top"><span class="stat-icon blue-icon">◈</span><span class="stat-label">ACTIVE OFFERS</span></div>
+                <div class="stat-value" id="statOffers">—</div>
+                <div class="stat-foot"><span class="tiny-dot green-dot"></span><span id="statOffersFoot">Loading business data</span></div>
+              </article>
+              <article class="stat-card">
+                <div class="stat-top"><span class="stat-icon green-icon">◷</span><span class="stat-label">TODAY’S HOURS</span></div>
+                <div class="stat-value stat-value-medium" id="statToday">Not set</div>
+                <div class="stat-foot" id="statTodayFoot">Configure today’s shop info</div>
+              </article>
+              <article class="stat-card">
+                <div class="stat-top"><span class="stat-icon violet-icon">▣</span><span class="stat-label">WEEKLY SCHEDULE</span></div>
+                <div class="stat-value" id="statOpenDays">—</div>
+                <div class="stat-foot">Days with opening hours</div>
+              </article>
+              <article class="stat-card">
+                <div class="stat-top"><span class="stat-icon amber-icon">✳</span><span class="stat-label">BOT TOOLS</span></div>
+                <div class="stat-value stat-value-medium" id="statBot">Ready to connect</div>
+                <div class="stat-foot">Offers · hours · appointment requests</div>
+              </article>
+            </div>
+
+            <div class="dashboard-grid">
+              <article class="panel overview-panel">
+                <div class="panel-heading">
+                  <div><p class="eyebrow">LIVE BUSINESS DATA</p><h2>Today at the shop</h2></div>
+                  <button class="text-button" data-page="business">Manage details <span>→</span></button>
+                </div>
+                <div class="today-summary" id="todaySummary">
+                  <div class="loading-line"></div>
+                  <div class="loading-line short"></div>
+                </div>
+                <div class="panel-divider"></div>
+                <div class="panel-heading compact-heading">
+                  <div><h3>Current offers</h3><p class="muted small-text">Visible to your customer bot</p></div>
+                  <button class="small-action" data-page="business">＋ Add offer</button>
+                </div>
+                <div class="offer-preview-list" id="overviewOffers"><div class="empty-inline">Loading offers…</div></div>
+              </article>
+
+              <article class="panel activity-panel">
+                <div class="panel-heading">
+                  <div><p class="eyebrow">QUICK ACCESS</p><h2>What would you like to do?</h2></div>
+                </div>
+                <div class="quick-actions">
+                  <button class="quick-action" data-page="business">
+                    <span class="quick-icon blue-icon">＋</span><span><strong>Update offers</strong><small>Add or edit promotions</small></span><b>→</b>
+                  </button>
+                  <button class="quick-action" data-page="business">
+                    <span class="quick-icon green-icon">◷</span><span><strong>Set shop hours</strong><small>Keep the bot up to date</small></span><b>→</b>
+                  </button>
+                  <button class="quick-action" data-page="appointments">
+                    <span class="quick-icon violet-icon">▣</span><span><strong>Request a booking</strong><small>Submit an appointment request</small></span><b>→</b>
+                  </button>
+                  <button class="quick-action" data-page="simulator">
+                    <span class="quick-icon amber-icon">✳</span><span><strong>Try the customer bot</strong><small>Preview live business answers</small></span><b>→</b>
+                  </button>
+                </div>
+                <div class="notice-card">
+                  <span class="notice-icon">i</span>
+                  <p><strong>Some modules are previews.</strong> CRM records, broadcasts, and WhatsApp messaging are not connected to the backend yet.</p>
+                </div>
+              </article>
+            </div>
+
+            <article class="panel schedule-panel">
+              <div class="panel-heading">
+                <div><p class="eyebrow">OPENING HOURS</p><h2>This week</h2></div>
+                <button class="text-button" data-page="business">Edit schedule <span>→</span></button>
+              </div>
+              <div class="week-strip" id="weekStrip"><div class="empty-inline">Loading weekly schedule…</div></div>
+            </article>
+          </section>
+
+          <section class="page" data-view="business">
+            <div class="page-heading">
+              <div><p class="eyebrow">CONNECTED TO YOUR PUBLIC BOT</p><h1>Business manager</h1><p class="page-subtitle">Manage the live information customers can get from your bot.</p></div>
+              <button class="button button-secondary" data-action="refresh">↻ Refresh data</button>
+            </div>
+            <div class="business-layout">
+              <div class="business-main">
+                <article class="panel">
+                  <div class="panel-heading">
+                    <div><p class="eyebrow">PROMOTIONS</p><h2>Offers <span class="count-chip" id="businessOfferCount">0</span></h2><p class="muted small-text">Offers stay active until you update or delete them.</p></div>
+                    <button class="button button-primary button-small" data-action="new-offer">＋ Add offer</button>
+                  </div>
+                  <div id="offerList" class="managed-offers"><div class="empty-state">Connect to the public API to load offers.</div></div>
+                </article>
+
+                <article class="panel">
+                  <div class="panel-heading">
+                    <div><p class="eyebrow">TODAY ONLY</p><h2>Today’s shop information</h2><p class="muted small-text">This record is overwritten when you save new details for today.</p></div>
+                  </div>
+                  <form id="todayForm" class="form-grid">
+                    <label class="field"><span>Business date</span><input id="businessDate" name="business_date" type="date" required /></label>
+                    <label class="field"><span>Opening time <small>(optional)</small></span><input id="todayOpen" name="opening_time" type="time" /></label>
+                    <label class="field"><span>Closing time <small>(optional)</small></span><input id="todayClose" name="closing_time" type="time" /></label>
+                    <label class="closed-today-toggle field-wide"><input id="todayClosed" type="checkbox" /><span><strong>Closed today</strong><small>Mark the shop closed for this date.</small></span></label>
+                    <label class="field field-wide"><span>Notes for customers</span><textarea id="todayNotes" name="notes" rows="3" placeholder="For example: Walk-ins welcome. Please call before visiting."></textarea></label>
+                    <div class="form-footer field-wide"><span class="muted small-text">Both opening and closing times are required if you enter either one.</span><button class="button button-primary" type="submit">Save today’s info</button></div>
+                  </form>
+                </article>
+
+                <article class="panel">
+                  <div class="panel-heading">
+                    <div><p class="eyebrow">REPEATS WEEKLY</p><h2>Working hours</h2><p class="muted small-text">Choose each day’s hours or mark the shop closed.</p></div>
+                  </div>
+                  <form id="hoursForm">
+                    <div class="hours-editor" id="hoursEditor"></div>
+                    <div class="form-footer"><span class="muted small-text">These hours are shared by the customer bot.</span><button class="button button-primary" type="submit">Save weekly hours</button></div>
+                  </form>
+                </article>
+              </div>
+              <aside class="business-aside">
+                <article class="panel side-note">
+                  <span class="side-note-icon">✦</span>
+                  <h3>Keep your bot in the loop</h3>
+                  <p>Changes saved here are read by your public assistant. Check the simulator after updating your offers or hours.</p>
+                  <button class="button button-secondary button-full" data-page="simulator">Open bot simulator →</button>
+                </article>
+                <article class="panel api-info">
+                  <p class="eyebrow">API CONNECTION</p>
+                  <h3>Live data status</h3>
+                  <div class="api-info-row"><span>Public API</span><strong id="publicConnectionLabel">Not checked</strong></div>
+                  <div class="api-info-row"><span>Admin API</span><strong id="adminConnectionLabel">Token required</strong></div>
+                  <button class="text-button" data-action="settings">Configure API settings <span>→</span></button>
+                </article>
+              </aside>
+            </div>
+          </section>
+
+          <section class="page" data-view="appointments">
+            <div class="page-heading">
+              <div><p class="eyebrow">PUBLIC API · APPOINTMENTS</p><h1>Appointment request</h1><p class="page-subtitle">Submit a preferred time for the shop to review and confirm.</p></div>
+            </div>
+            <div class="appointment-layout">
+              <article class="panel appointment-form-panel">
+                <div class="panel-heading">
+                  <div><p class="eyebrow">CUSTOMER DETAILS</p><h2>Request a repair visit</h2></div>
+                  <span class="status-tag neutral-tag">Pending confirmation</span>
+                </div>
+                <form id="appointmentForm" class="form-grid">
+                  <label class="field"><span>Customer name</span><input name="customer_name" type="text" maxlength="120" required placeholder="Full name" /></label>
+                  <label class="field"><span>Phone number</span><input name="phone" type="tel" maxlength="40" required placeholder="Contact number" /></label>
+                  <label class="field"><span>Laptop model</span><input name="laptop_model" type="text" maxlength="160" required placeholder="Brand and model" /></label>
+                  <label class="field"><span>Preferred date</span><input name="preferred_date" type="date" required /></label>
+                  <label class="field"><span>Preferred time</span><input name="preferred_time" type="time" required /></label>
+                  <label class="field field-wide"><span>Describe the issue</span><textarea name="issue" rows="4" maxlength="2000" required placeholder="Tell us what happened and what needs repair…"></textarea></label>
+                  <div class="form-footer field-wide"><span class="muted small-text">Submitting sends a request, not a confirmed appointment.</span><button class="button button-primary" type="submit">Send appointment request</button></div>
+                </form>
+              </article>
+              <aside class="panel appointment-aside">
+                <span class="large-soft-icon violet-icon">▣</span>
+                <p class="eyebrow">WHAT HAPPENS NEXT</p>
+                <h2>The shop will follow up</h2>
+                <p class="muted">Your preferred time is stored as a request. The repair team must confirm availability separately.</p>
+                <div class="confirmation-box" id="appointmentResult" aria-live="polite">
+                  <span class="result-symbol">✓</span><span>Your latest request will appear here after submission.</span>
+                </div>
+                <div class="notice-card compact-notice"><span class="notice-icon">i</span><p>The current backend accepts new requests but does not yet provide an appointment inbox.</p></div>
+              </aside>
+            </div>
+          </section>
+
+          <section class="page" data-view="crm">
+            <div class="page-heading heading-with-action">
+              <div><p class="eyebrow">CUSTOMER RELATIONSHIPS</p><h1>Customer CRM <span class="status-tag demo-tag">Demo data</span></h1><p class="page-subtitle">A visual preview of the customer workspace from the reference dashboard.</p></div>
+              <span class="status-tag neutral-tag">Not connected to customer records</span>
+            </div>
+            <div class="crm-layout panel">
+              <aside class="client-column">
+                <div class="client-search"><span>⌕</span><input id="clientSearch" type="search" placeholder="Search demo customers" /></div>
+                <div class="client-filters" id="clientFilters">
+                  <button class="filter-chip selected" data-filter="all">All</button><button class="filter-chip" data-filter="repair">Repairs</button><button class="filter-chip" data-filter="sales">Sales</button>
+                </div>
+                <div id="clientList" class="client-list"></div>
+              </aside>
+              <section class="client-detail" id="clientDetail"></section>
+            </div>
+          </section>
+
+          <section class="page" data-view="owner-chat">
+            <div class="page-heading">
+              <div><p class="eyebrow">OWNER ADMIN CHAT</p><h1>Update the bot by chat <span class="status-tag demo-tag">Preview</span></h1><p class="page-subtitle">A non-sending demo of the WhatsApp owner experience.</p></div>
+            </div>
+            <div class="owner-chat-layout panel">
+              <div class="chat-preview">
+                <div class="chat-header"><span class="avatar avatar-bot">P</span><div><strong>Pranav Repair Centre</strong><small><span class="tiny-dot green-dot"></span> Owner preview · messages are local only</small></div><span class="chat-menu">···</span></div>
+                <div class="chat-body demo-wallpaper" id="ownerChatMessages" aria-live="polite">
+                  <div class="date-divider"><span>Today</span></div>
+                  <div class="message-bubble incoming">Hi! I’m your owner assistant preview. Try one of the sample commands to see the kind of response you could expect.<time>10:14 AM</time></div>
+                </div>
+                <form class="chat-compose" id="ownerChatForm"><input name="message" autocomplete="off" placeholder="Try: Add offer: free laptop cleaning" aria-label="Owner demo message" /><button class="send-button" type="submit" aria-label="Send demo message">↑</button></form>
+              </div>
+              <aside class="demo-command-panel">
+                <p class="eyebrow">TRY A SAMPLE COMMAND</p><h2>Quick examples</h2>
+                <button class="command-sample" data-command="Add offer: Free laptop cleaning with every repair">“Add offer: Free laptop cleaning”</button>
+                <button class="command-sample" data-command="Mark Saturday as closed">“Mark Saturday as closed”</button>
+                <button class="command-sample" data-command="Change today's diagnostic fee to 350">“Change today’s diagnostic fee”</button>
+                <div class="notice-card compact-notice"><span class="notice-icon">i</span><p>This is a UI preview only. It does not send WhatsApp messages or change saved business data.</p></div>
+              </aside>
+            </div>
+          </section>
+
+          <section class="page" data-view="simulator">
+            <div class="page-heading">
+              <div><p class="eyebrow">CUSTOMER BOT · AI ASSISTANT</p><h1>Test your customer bot</h1><p class="page-subtitle">Ask about repairs, services, offers, or hours. Responses stream from the Agent and use shop knowledge.</p></div>
+              <span class="status-tag neutral-tag">AI assistant · streamed responses</span>
+            </div>
+            <div class="simulator-layout panel">
+              <aside class="simulator-aside">
+                <div class="simulator-brand"><span class="avatar avatar-bot">P</span><div><strong>Pranav Repair Bot</strong><small><span class="tiny-dot green-dot"></span> Agent connected</small></div></div>
+                <p class="eyebrow">TRY A CUSTOMER QUESTION</p>
+                <button class="prompt-chip" data-prompt="What offers do you have right now?">What offers are available?</button>
+                <button class="prompt-chip" data-prompt="What time do you open today?">What are your hours?</button>
+                <button class="prompt-chip" data-prompt="I need to book a repair appointment">I need a repair appointment</button>
+                <button class="button button-secondary button-full" data-action="clear-simulator">Clear conversation</button>
+                <div class="simulator-disclaimer">The Agent collects appointment details and submits only after you confirm the summary.</div>
+              </aside>
+              <section class="simulator-chat">
+                <div class="simulator-messages demo-wallpaper" id="simulatorMessages" aria-live="polite">
+                  <div class="date-divider"><span>Today</span></div>
+                  <div class="message-bubble incoming">Hello! I can help with repairs, services, parts, offers, shop hours, and appointment requests. What would you like to know?<time>Now</time></div>
+                </div>
+                <form class="chat-compose" id="simulatorForm"><input name="message" autocomplete="off" placeholder="Ask about repairs, offers, hours, or booking…" aria-label="Message customer bot" /><button class="send-button" type="submit" aria-label="Send message">↑</button></form>
+              </section>
+            </div>
+          </section>
+
+          <section class="page" data-view="broadcasts">
+            <div class="page-heading">
+              <div><p class="eyebrow">CUSTOMER ANNOUNCEMENTS</p><h1>Broadcasts &amp; templates <span class="status-tag soon-tag">Coming soon</span></h1><p class="page-subtitle">The WhatsApp Cloud API and approved templates are not connected yet.</p></div>
+            </div>
+            <div class="broadcast-grid">
+              <article class="panel broadcast-main">
+                <div class="broadcast-empty-icon">◢</div><p class="eyebrow">META CLOUD API</p><h2>Connect before sending</h2>
+                <p class="muted">This section is a visual placeholder. No customer list, template approval, delivery status, or message sending is wired to the current backend.</p>
+                <button class="button button-secondary" disabled>Broadcast setup unavailable</button>
+              </article>
+              <article class="panel template-panel">
+                <div class="panel-heading"><div><p class="eyebrow">TEMPLATE PREVIEW</p><h2>Example message</h2></div><span class="status-tag soon-tag">Not approved</span></div>
+                <div class="template-preview">
+                  <div class="template-top"><span>Pranav Repair Centre</span><small>WhatsApp preview</small></div>
+                  <div class="template-message">Hello {{1}}, your laptop service update is ready. Reply here if you have any questions.<small>Example only · not sent</small></div>
+                </div>
+                <p class="muted small-text">Template content is sample data and has not been submitted to Meta.</p>
+              </article>
+            </div>
+          </section>
+        </main>
+        <footer class="footer"><span>Pranav Repair Centre · Service desk</span><span>Live modules use your configured APIs · demo modules are labeled</span></footer>
+      </div>
+    </div>
+
+    <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-card settings-card">
+        <div class="modal-heading"><div><p class="eyebrow">CONNECTION SETTINGS</p><h2 id="settingsTitle">Connect your APIs</h2></div><button class="icon-button" data-action="close-settings" aria-label="Close settings">×</button></div>
+        <p class="muted small-text">The admin token is kept in this browser tab’s session storage. Never use a production admin token on a shared device.</p>
+        <form id="settingsForm" class="settings-form">
+          <label class="field"><span>Public API URL</span><input id="publicApiUrl" type="url" required placeholder="http://localhost:8000" /></label>
+          <label class="field"><span>Admin API URL</span><input id="adminApiUrl" type="url" required placeholder="http://localhost:8001" /></label>
+          <label class="field"><span>Admin API token</span><input id="adminToken" type="password" autocomplete="new-password" placeholder="Paste ADMIN_API_TOKEN" /></label>
+          <div class="modal-actions"><button class="button button-secondary" type="button" data-action="close-settings">Cancel</button><button class="button button-primary" type="submit">Save connections</button></div>
+        </form>
+      </div>
+    </div>
+
+    <div class="modal-backdrop hidden" id="offerModal" role="dialog" aria-modal="true" aria-labelledby="offerModalTitle">
+      <div class="modal-card">
+        <div class="modal-heading"><div><p class="eyebrow">CUSTOMER BOT PROMOTION</p><h2 id="offerModalTitle">Add an offer</h2></div><button class="icon-button" data-action="close-offer" aria-label="Close offer dialog">×</button></div>
+        <form id="offerForm" class="settings-form">
+          <input type="hidden" name="id" />
+          <label class="field"><span>Offer title</span><input name="title" maxlength="160" required placeholder="Free laptop cleaning with repair" /></label>
+          <label class="field"><span>Description</span><textarea name="description" rows="4" maxlength="2000" required placeholder="Explain what the offer includes and any conditions."></textarea></label>
+          <div class="modal-actions"><button class="button button-secondary" type="button" data-action="close-offer">Cancel</button><button class="button button-primary" type="submit">Save offer</button></div>
+        </form>
+      </div>
+    </div>
+
+    <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
+  </body>
+</html>

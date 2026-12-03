@@ -1,0 +1,99 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "book_appointment",
+      "description": "Prepare a laptop repair appointment request for user review. Use only details the user provided; ask for missing details and never invent them. The application requires the user to confirm the displayed details in a separate turn before it submits the request.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "customer_name": {
+            "type": "string",
+            "description": "Customer's name."
+          },
+          "phone": {
+            "type": "string",
+            "description": "Phone number the shop can use to contact the customer."
+          },
+          "laptop_model": {
+            "type": "string",
+            "description": "Laptop brand and model, if known."
+          },
+          "issue": {
+            "type": "string",
+            "description": "Short description of the laptop problem or requested service."
+          },
+          "preferred_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Preferred appointment date in YYYY-MM-DD format."
+          },
+          "preferred_time": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "description": "Preferred local appointment time in 24-hour HH:MM format."
+          }
+        },
+        "required": [
+          "customer_name",
+          "phone",
+          "laptop_model",
+          "issue",
+          "preferred_date",
+          "preferred_time"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "check_offers",
+      "description": "Retrieve the laptop repair business's current offers. Offers remain available until the business updates or deletes them.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "check_working_hours",
+      "description": "Retrieve today's business data and the weekly working-hours schedule.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "search_knowledge",
+      "description": "Search the shop's repair and service documents for factual answers about repairs, symptoms, parts, location, and services. Use this for shop knowledge questions; do not use it for live offers or hours.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "A concise search query describing the customer's laptop repair or shop knowledge question."
+          },
+          "k": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3,
+            "description": "Number of relevant parent passages to retrieve."
+          }
+        },
+        "required": ["query"],
+        "additionalProperties": false
+      }
+    }
+  }
+]
