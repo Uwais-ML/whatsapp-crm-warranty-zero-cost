@@ -254,10 +254,14 @@
                 </form>
               </article>
               <aside class="panel appointment-aside">
-                <span class="large-soft-icon violet-icon">▣</span>
-                <p class="eyebrow">WHAT HAPPENS NEXT</p>
-                <h2>The shop will follow up</h2>
-                <p class="muted">Your preferred time is stored as a request. The repair team must confirm availability separately.</p>
+                <div class="panel-heading">
+                  <div><p class="eyebrow">ADMIN INBOX</p><h2>Submitted requests</h2></div>
+                  <button class="button button-ghost" id="refreshAppointmentsBtn" type="button">Refresh</button>
+                </div>
+                <div id="adminAppointmentsList" class="stack-list">
+                  <p class="muted small-text">Configure Admin API token in Settings to view and confirm requests.</p>
+                </div>
+              </aside>
                 <div class="confirmation-box" id="appointmentResult" aria-live="polite">
                   <span class="result-symbol">✓</span><span>Your latest request will appear here after submission.</span>
                 </div>

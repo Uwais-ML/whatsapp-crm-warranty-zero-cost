@@ -145,6 +145,7 @@ function isApiReachable(result) {
 }
 
 async function refreshBusinessData(showMessage = false) {
+  loadAdminAppointments();
   updateApiPill("checking", "Checking connection");
   const [offersResult, todayResult, hoursResult] = await Promise.allSettled([
     apiRequest(state.publicUrl, "/offers"),
@@ -784,6 +785,58 @@ function initializeEventHandlers() {
   });
 }
 
+async function loadAdminAppointments() {
+  const container = document.getElementById("adminAppointmentsList");
+  if (!container) return;
+  if (!state.adminToken) {
+    container.innerHTML = '<p class="muted small-text">Enter Admin API token in Settings to view requests.</p>';
+    return;
+  }
+  try {
+    const items = await apiRequest(state.adminUrl, "/admin/appointments", {
+      headers: { Authorization: `Bearer ${state.adminToken}` },
+    });
+    if (!items.length) {
+      container.innerHTML = '<p class="muted small-text">No appointment requests yet.</p>';
+      return;
+    }
+    container.innerHTML = items
+      .map(
+        (item) => `
+      <div class="offer-card" style="margin-bottom: 10px;">
+        <div>
+          <strong>#${item.id} · ${item.customer_name}</strong> (${item.phone_number})<br/>
+          <span class="small-text muted">${item.laptop_model} — ${item.issue_description}</span><br/>
+          <span class="small-text">📅 ${item.preferred_date} at ${item.preferred_time} · <strong>${item.status}</strong></span>
+        </div>
+        <div style="display:flex; gap:6px; margin-top:8px;">
+          <button class="button button-primary" type="button" onclick="updateAppointmentStatus(${item.id}, 'confirmed')">Accept</button>
+          <button class="button button-ghost" type="button" onclick="updateAppointmentStatus(${item.id}, 'rejected')">Reject</button>
+        </div>
+      </div>`
+      )
+      .join("");
+  } catch (err) {
+    container.innerHTML = `<p class="muted small-text">Could not load appointments: ${err.message}</p>`;
+  }
+}
+
+async function updateAppointmentStatus(id, status) {
+  await apiRequest(state.adminUrl, `/admin/appointments/${id}`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${state.adminToken}`,
+    },
+    body: JSON.stringify({ status }),
+  });
+  await loadAdminAppointments();
+}
+
+window.updateAppointmentStatus = updateAppointmentStatus;
+document.getElementById("refreshAppointmentsBtn")?.addEventListener("click", loadAdminAppointments);
+
 initializeEventHandlers();
 renderClients();
 refreshBusinessData();
+loadAdminAppointments();

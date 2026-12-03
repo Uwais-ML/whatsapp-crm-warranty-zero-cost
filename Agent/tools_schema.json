@@ -3,7 +3,7 @@
     "type": "function",
     "function": {
       "name": "book_appointment",
-      "description": "Prepare a laptop repair appointment request for user review. Use only details the user provided; ask for missing details and never invent them. The application requires the user to confirm the displayed details in a separate turn before it submits the request.",
+      "description": "Prepare a laptop repair appointment request for user review. ONLY call this tool AFTER the user has provided all 6 required fields (do not pass empty strings). Ask for missing details first and never invent them.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -25,12 +25,10 @@
           },
           "preferred_date": {
             "type": "string",
-            "format": "date",
             "description": "Preferred appointment date in YYYY-MM-DD format."
           },
           "preferred_time": {
             "type": "string",
-            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
             "description": "Preferred local appointment time in 24-hour HH:MM format."
           }
         },
