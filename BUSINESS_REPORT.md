@@ -18,7 +18,7 @@ Our new system fixes all three—giving you a fast, accurate, 24/7 WhatsApp assi
 * **Abuse Protection:** Each customer has a fair daily limit on AI chat so nobody can spam your bot and run up your bill.
 
 ### Automatic Customer Updates (More Repeat Business)
-* **Warranty Reminders:** The system automatically messages customers **10 days, 5 days, and 2 days** before their laptop warranty expires, bringing them back to your shop.
+* **Warranty Reminders:** When the hosting scheduler runs the reminder check, customers are messaged **10, 7, 4, and 1 day** before their laptop warranty expires—three-day intervals that bring them back to your shop.
 * **Live Repair & Pickup Alerts:** Whenever your team updates a repair percentage (e.g., *50% done*, *75% done*), the customer gets an automatic WhatsApp update. When it hits **100%**, they get a message saying: *"Your laptop is ready—please pick it up at [time]."*
 
 ### Simple Shop Control Panel

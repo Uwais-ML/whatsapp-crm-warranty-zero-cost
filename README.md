@@ -49,10 +49,14 @@ The repository includes a `Dockerfile` and `docker-compose.yml` so you can build
 3. **Open the Frontend:**
    Visit **`http://localhost:5173`**, open **Settings**, set Public API to `http://localhost:8000`, Admin API to `http://localhost:8001`, and enter your `ADMIN_API_TOKEN`.
 
-4. **Run the daily warranty reminder job (optional):**
+4. **Run the warranty reminder check (optional):**
    ```bash
    docker compose run --rm public-api python -m Backend.warranty_reminders
    ```
+   The checker only sends customer messages 10, 7, 4, and 1 day before expiry;
+   repeating the check does not send duplicate reminders for the same milestone.
+   For automatic delivery, configure your host scheduler to run this check daily;
+   customers are still messaged only at those four milestones.
 
 ---
 

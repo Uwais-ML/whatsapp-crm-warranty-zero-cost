@@ -70,9 +70,9 @@ def check_user_profile(phone_number: str, db_url: str | None = None) -> dict[str
 
 
 def get_due_warranty_reminders(
-    milestones: tuple[int, ...] = (10, 5, 2), db_url: str | None = None
+    milestones: tuple[int, ...] = (10, 7, 4, 1), db_url: str | None = None
 ) -> list[dict[str, Any]]:
-    """Return customers whose warranty expires in 10, 5, or 2 days and haven't been reminded yet."""
+    """Return customers due for a reminder at one of the requested milestones."""
     url = db_url or _get_db_url()
     today = date.today()
     due_users: list[dict[str, Any]] = []
