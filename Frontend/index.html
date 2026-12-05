@@ -12,7 +12,9 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./warranty-lab.css" />
     <script src="./app.js" defer></script>
+    <script src="./warranty-lab.js" type="module"></script>
   </head>
   <body>
     <div class="app-shell">
@@ -45,6 +47,10 @@
           <button class="nav-item" data-page="crm">
             <span class="nav-icon">◉</span><span>Customer CRM</span>
             <span class="nav-badge demo-badge">DEMO</span>
+          </button>
+          <button class="nav-item" data-page="warranties">
+            <span class="nav-icon">◷</span><span>Warranty lab</span>
+            <span class="nav-badge demo-badge">SANDBOX</span>
           </button>
           <button class="nav-item" data-page="owner-chat">
             <span class="nav-icon">▤</span><span>Owner chat</span>
@@ -285,6 +291,81 @@
               </aside>
               <section class="client-detail" id="clientDetail"></section>
             </div>
+          </section>
+
+          <section class="page" data-view="warranties">
+            <div class="page-heading heading-with-action">
+              <div><p class="eyebrow">CUSTOMER WARRANTY SANDBOX</p><h1>Warranty reminder lab <span class="status-tag demo-tag">No live sending</span></h1><p class="page-subtitle">Set different expiry dates per customer, then move simulated time forward to inspect each reminder.</p></div>
+              <button class="button button-secondary" data-action="refresh-warranties" type="button">↻ Refresh records</button>
+            </div>
+
+            <div class="notice-card warranty-safety-note">
+              <span class="notice-icon">i</span>
+              <p><strong>Sandbox only.</strong> Advancing days creates previews in this portal. It never sends WhatsApp messages or marks a real reminder as sent.</p>
+            </div>
+
+            <article class="panel warranty-simulation-controls">
+              <div>
+                <p class="eyebrow">SIMULATED CALENDAR</p>
+                <label class="field" for="warrantySimulationDate"><span>Current simulated date</span><input id="warrantySimulationDate" type="date" /></label>
+              </div>
+              <div class="warranty-simulation-actions">
+                <button class="button button-secondary" data-action="simulate-warranty-day" type="button">Preview this day</button>
+                <button class="button button-primary" data-action="advance-warranty-day" type="button">Advance one day →</button>
+                <button class="text-button" data-action="reset-warranty-simulation" type="button">Reset simulation</button>
+              </div>
+              <p class="muted small-text field-wide" id="warrantySimulationStatus">Set up customers and a reminder schedule, then preview or advance a day.</p>
+            </article>
+
+            <div class="warranty-setup-grid">
+              <article class="panel">
+                <div class="panel-heading">
+                  <div><p class="eyebrow">CUSTOMER RECORD</p><h2>Add or update a warranty</h2><p class="muted small-text">Phone number identifies a customer record.</p></div>
+                </div>
+                <form id="warrantyForm" class="form-grid">
+                  <label class="field"><span>Customer name</span><input name="customer_name" type="text" maxlength="120" required placeholder="Full name" /></label>
+                  <label class="field"><span>Phone number</span><input name="phone_number" type="tel" maxlength="40" required placeholder="Country code + number" /></label>
+                  <label class="field"><span>Device model</span><input name="device_model" type="text" maxlength="160" required placeholder="e.g. ThinkPad T14" /></label>
+                  <label class="field"><span>Warranty expiry date</span><input name="warranty_expires_at" type="date" required /></label>
+                  <div class="form-footer field-wide">
+                    <span class="muted small-text" id="warrantyFormStatus">Use the same phone number to update an existing record.</span>
+                    <button class="button button-primary" type="submit">Save warranty</button>
+                  </div>
+                </form>
+              </article>
+
+              <article class="panel">
+                <div class="panel-heading">
+                  <div><p class="eyebrow">REMINDER SCHEDULE</p><h2>Days before expiry</h2><p class="muted small-text">Shared by all customers and used by the reminder job.</p></div>
+                </div>
+                <form id="warrantyScheduleForm" class="warranty-schedule-form">
+                  <label class="field"><span>Reminder days</span><input id="warrantyReminderDays" type="text" required placeholder="10, 7, 4, 1" /></label>
+                  <p class="muted small-text">Enter whole days separated by commas. Example: 10, 7, 4, 1.</p>
+                  <button class="button button-secondary" type="submit">Save reminder schedule</button>
+                </form>
+              </article>
+            </div>
+
+            <article class="panel warranty-records-panel">
+              <div class="panel-heading">
+                <div><p class="eyebrow">ALL CUSTOMERS</p><h2>Warranty records <span class="count-chip" id="warrantyRecordCount">0</span></h2></div>
+              </div>
+              <div class="warranty-table-wrap">
+                <table class="warranty-table">
+                  <thead><tr><th>Customer</th><th>Device</th><th>Expires</th><th>Days left</th><th>Next reminder</th><th></th></tr></thead>
+                  <tbody id="warrantyRecordsBody"><tr><td colspan="6" class="empty-inline">Connect the admin API to load warranty records.</td></tr></tbody>
+                </table>
+              </div>
+            </article>
+
+            <article class="panel warranty-log-panel">
+              <div class="panel-heading">
+                <div><p class="eyebrow">SIMULATED MESSAGE LOG</p><h2>What would be sent</h2><p class="muted small-text">Each preview is tied to the simulated date shown above.</p></div>
+              </div>
+              <div id="warrantySimulationLog" class="warranty-simulation-log">
+                <div class="empty-state">No simulated days yet. Preview a date or advance the calendar.</div>
+              </div>
+            </article>
           </section>
 
           <section class="page" data-view="owner-chat">

@@ -10,6 +10,7 @@ class FakeWarrantyStore:
         self.warranties = {
             warranty["phone_number"]: warranty for warranty in warranties or []
         }
+        self.reminder_days = (10, 7, 4, 1)
 
     def connect(self, _database_url: str):
         return FakeWarrantyConnection(self)
@@ -47,6 +48,11 @@ class FakeWarrantyCursor:
     def execute(self, query: str, params: tuple[object, ...] | None = None) -> None:
         normalized_query = " ".join(query.split()).lower()
         if normalized_query.startswith("create table"):
+            return
+        if normalized_query.startswith("insert into warranty_reminder_settings"):
+            return
+        if normalized_query.startswith("select reminder_days"):
+            self.row = (self.store.reminder_days,)
             return
         if normalized_query.startswith("select phone_number"):
             assert "last_reminded_milestone != %s" in normalized_query

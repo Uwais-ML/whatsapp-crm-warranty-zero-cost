@@ -9,6 +9,8 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
+DEFAULT_WARRANTY_REMINDER_MILESTONES = (10, 7, 4, 1)
+
 
 def _get_db_url() -> str:
     db_url = os.getenv("DATABASE_URL") or os.getenv("Database_URL")
@@ -34,6 +36,22 @@ def ensure_warranty_table(connection: psycopg2.extensions.connection) -> None:
                 last_reminded_milestone INTEGER,
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             );
+            """
+        )
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS warranty_reminder_settings (
+                id SMALLINT PRIMARY KEY CHECK (id = 1),
+                reminder_days INTEGER[] NOT NULL
+                    DEFAULT ARRAY[10, 7, 4, 1]::INTEGER[]
+            );
+            """
+        )
+        cursor.execute(
+            """
+            INSERT INTO warranty_reminder_settings (id, reminder_days)
+            VALUES (1, ARRAY[10, 7, 4, 1]::INTEGER[])
+            ON CONFLICT (id) DO NOTHING;
             """
         )
     connection.commit()
@@ -70,7 +88,7 @@ def check_user_profile(phone_number: str, db_url: str | None = None) -> dict[str
 
 
 def get_due_warranty_reminders(
-    milestones: tuple[int, ...] = (10, 7, 4, 1), db_url: str | None = None
+    milestones: tuple[int, ...] | None = None, db_url: str | None = None
 ) -> list[dict[str, Any]]:
     """Return customers due for a reminder at one of the requested milestones."""
     url = db_url or _get_db_url()
@@ -80,6 +98,20 @@ def get_due_warranty_reminders(
     with psycopg2.connect(url) as conn:
         ensure_warranty_table(conn)
         with conn.cursor() as cursor:
+            if milestones is None:
+                cursor.execute(
+                    """
+                    SELECT reminder_days
+                    FROM warranty_reminder_settings
+                    WHERE id = 1;
+                    """
+                )
+                settings = cursor.fetchone()
+                milestones = (
+                    tuple(settings[0])
+                    if settings
+                    else DEFAULT_WARRANTY_REMINDER_MILESTONES
+                )
             for days in milestones:
                 target_date = today + timedelta(days=days)
                 cursor.execute(

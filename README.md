@@ -20,6 +20,9 @@ An AI-powered customer support and appointment-booking bot for a laptop repair b
   - **Admin API (`Backend/Admin_facing.py`)**: Bearer-token-protected (`ADMIN_API_TOKEN`) routes for managing offers, today's status, and working hours (`POST /admin/offers`, `PUT`/`DELETE /admin/offers/{offer_id}`, `PUT /admin/today`, `PUT /admin/working-hours`).
 - **Interactive Frontend Simulator (`Frontend/`)**:
   - WhatsApp-style bot simulator with message debouncing (800 ms quiet window, 2 s max wait), streaming responses, appointment request form, and business manager UI.
+- **Warranty Reminder Sandbox**:
+  - Manage each customer's device and expiry date, configure a shared reminder schedule, and advance a simulated date to preview the exact customer messages.
+  - The Warranty Lab preview never sends WhatsApp messages or marks reminders sent. The separate scheduled reminder command uses the saved schedule for actual delivery.
 - **Testing & Load Profiling (`Tests/`)**:
   - Unit and streaming tests (with mocked LLM), plus opt-in live RAG evaluation (`Hit Rate@3`), API latency, and concurrency/load profiles.
 
@@ -53,10 +56,11 @@ The repository includes a `Dockerfile` and `docker-compose.yml` so you can build
    ```bash
    docker compose run --rm public-api python -m Backend.warranty_reminders
    ```
-   The checker only sends customer messages 10, 7, 4, and 1 day before expiry;
-   repeating the check does not send duplicate reminders for the same milestone.
-   For automatic delivery, configure your host scheduler to run this check daily;
-   customers are still messaged only at those four milestones.
+   The checker uses the schedule saved in the Warranty Lab (default: 10, 7, 4,
+   and 1 day before expiry). Repeating the check does not send duplicate
+   reminders for the same milestone. For automatic delivery, configure your
+   host scheduler to run this check daily. The Warranty Lab's simulated previews
+   never contact WhatsApp.
 
 ---
 
