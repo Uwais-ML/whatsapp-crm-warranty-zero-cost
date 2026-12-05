@@ -135,6 +135,22 @@
           "nullable": false
         }
       }
+    },
+    "whatsapp_webhook_messages": {
+      "columns": {
+        "message_id": {
+          "type": "text",
+          "primary_key": true
+        },
+        "status": {
+          "type": "text",
+          "nullable": false
+        },
+        "updated_at": {
+          "type": "timestamptz",
+          "nullable": false
+        }
+      }
     }
   },
   "sql": [
@@ -146,6 +162,7 @@
     "ALTER TABLE pdf_chunks ADD COLUMN IF NOT EXISTS parent_id bigint REFERENCES pdf_parents(id) ON DELETE CASCADE;",
     "CREATE TABLE IF NOT EXISTS business_data (record_type text NOT NULL CHECK (record_type IN ('offer', 'today', 'working_hours')), record_key text NOT NULL, data jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (record_type, record_key));",
     "CREATE TABLE IF NOT EXISTS appointments (id bigserial PRIMARY KEY, customer_name text NOT NULL, phone text NOT NULL, laptop_model text NOT NULL, issue text NOT NULL, preferred_date date NOT NULL, preferred_time time NOT NULL, status text NOT NULL DEFAULT 'requested', created_at timestamptz NOT NULL DEFAULT now());",
-    "CREATE TABLE IF NOT EXISTS agent_conversations (conversation_id uuid PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());"
+    "CREATE TABLE IF NOT EXISTS agent_conversations (conversation_id uuid PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());",
+    "CREATE TABLE IF NOT EXISTS whatsapp_webhook_messages (message_id text PRIMARY KEY, status text NOT NULL CHECK (status IN ('processing', 'processed', 'failed')), updated_at timestamptz NOT NULL DEFAULT now());"
   ]
 }

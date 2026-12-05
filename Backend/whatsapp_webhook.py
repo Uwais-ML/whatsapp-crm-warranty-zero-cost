@@ -1,0 +1,284 @@
+import asyncio
+import hashlib
+import hmac
+import json
+import logging
+import os
+from pathlib import Path
+from typing import Any
+from uuid import NAMESPACE_URL, UUID, uuid5
+from weakref import WeakValueDictionary
+
+from dotenv import load_dotenv
+from fastapi import APIRouter, HTTPException, Request, status
+from starlette.responses import PlainTextResponse
+
+from Agent.Agent import Agent
+from Backend.chat_sessions import load_conversation, save_conversation
+from Backend.database import get_db_connection
+from Backend.warranty_reminders import send_whatsapp_message
+
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+_conversation_locks: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
+MAX_WEBHOOK_BODY_BYTES = 1_000_000
+
+
+@router.get("/webhook", response_class=PlainTextResponse)
+def verify_webhook(request: Request) -> PlainTextResponse:
+    verify_token = os.getenv("WHATSAPP_VERIFY_TOKEN")
+    if not verify_token:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="WHATSAPP_VERIFY_TOKEN is not configured.",
+        )
+
+    query = request.query_params
+    supplied_token = query.get("hub.verify_token", "")
+    if (
+        query.get("hub.mode") != "subscribe"
+        or not hmac.compare_digest(
+            supplied_token.encode("utf-8"), verify_token.encode("utf-8")
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Webhook verification failed.",
+        )
+
+    challenge = query.get("hub.challenge")
+    if challenge is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="hub.challenge is required.",
+        )
+    return PlainTextResponse(challenge)
+
+
+@router.post("/webhook")
+async def receive_webhook(request: Request) -> dict[str, int | str]:
+    app_secret = os.getenv("WHATSAPP_APP_SECRET")
+    if not app_secret:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="WHATSAPP_APP_SECRET is not configured.",
+        )
+
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_WEBHOOK_BODY_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="Webhook payload is too large.",
+                )
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Content-Length must be an integer.",
+            ) from error
+
+    body_parts: list[bytes] = []
+    body_size = 0
+    async for chunk in request.stream():
+        body_size += len(chunk)
+        if body_size > MAX_WEBHOOK_BODY_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Webhook payload is too large.",
+            )
+        body_parts.append(chunk)
+    body = b"".join(body_parts)
+    signature = request.headers.get("X-Hub-Signature-256", "")
+    expected_signature = "sha256=" + hmac.new(
+        app_secret.encode("utf-8"), body, hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(signature, expected_signature):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid webhook signature.",
+        )
+
+    try:
+        payload = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Webhook body must be valid JSON.",
+        ) from error
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Webhook body must be a JSON object.",
+        )
+    if payload.get("object") != "whatsapp_business_account":
+        return {"status": "ignored", "messages_processed": 0}
+
+    messages = _extract_text_messages(payload)
+    status_updates = _count_status_updates(payload)
+    if status_updates:
+        logger.info("Received %d WhatsApp status update(s).", status_updates)
+
+    if messages and not (
+        os.getenv("WHATSAPP_TOKEN") and os.getenv("WHATSAPP_PHONE_NUMBER_ID")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="WhatsApp sending credentials are not configured.",
+        )
+
+    processed = 0
+    for message_id, sender, text in messages:
+        claimed = await asyncio.to_thread(_claim_message, message_id)
+        if not claimed:
+            continue
+        try:
+            await _process_message(sender, text)
+            await asyncio.to_thread(_set_message_status, message_id, "processed")
+            processed += 1
+        except Exception as error:
+            await asyncio.to_thread(_set_message_status, message_id, "failed")
+            logger.exception("Could not process an incoming WhatsApp message.")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="WhatsApp message processing failed.",
+            ) from error
+
+    return {
+        "status": "accepted",
+        "messages_processed": processed,
+        "status_updates": status_updates,
+    }
+
+
+def _extract_text_messages(payload: dict[str, Any]) -> list[tuple[str, str, str]]:
+    messages: list[tuple[str, str, str]] = []
+    entries = payload.get("entry")
+    if not isinstance(entries, list):
+        return messages
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        changes = entry.get("changes")
+        if not isinstance(changes, list):
+            continue
+        for change in changes:
+            if not isinstance(change, dict):
+                continue
+            value = change.get("value", {})
+            if not isinstance(value, dict):
+                continue
+            incoming_messages = value.get("messages")
+            if not isinstance(incoming_messages, list):
+                continue
+            for message in incoming_messages:
+                if not isinstance(message, dict) or message.get("type") != "text":
+                    continue
+                message_id = message.get("id")
+                sender = message.get("from")
+                text = message.get("text", {})
+                body = text.get("body") if isinstance(text, dict) else None
+                if (
+                    isinstance(message_id, str)
+                    and message_id
+                    and isinstance(sender, str)
+                    and sender
+                    and isinstance(body, str)
+                    and body.strip()
+                ):
+                    messages.append((message_id, sender, body.strip()))
+    return messages
+
+
+def _count_status_updates(payload: dict[str, Any]) -> int:
+    count = 0
+    entries = payload.get("entry")
+    if not isinstance(entries, list):
+        return count
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        changes = entry.get("changes")
+        if not isinstance(changes, list):
+            continue
+        for change in changes:
+            if not isinstance(change, dict):
+                continue
+            value = change.get("value", {})
+            if isinstance(value, dict) and isinstance(value.get("statuses"), list):
+                count += len(value["statuses"])
+    return count
+
+
+def _claim_message(message_id: str) -> bool:
+    connection_iterator = get_db_connection()
+    connection = next(connection_iterator)
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO whatsapp_webhook_messages (message_id, status)
+                    VALUES (%s, 'processing')
+                    ON CONFLICT (message_id)
+                    DO UPDATE SET status = 'processing', updated_at = now()
+                    WHERE whatsapp_webhook_messages.status = 'failed'
+                       OR (
+                           whatsapp_webhook_messages.status = 'processing'
+                           AND whatsapp_webhook_messages.updated_at
+                               < now() - interval '5 minutes'
+                       )
+                    RETURNING message_id;
+                    """,
+                    (message_id,),
+                )
+                return cursor.fetchone() is not None
+    finally:
+        connection_iterator.close()
+
+
+def _set_message_status(message_id: str, message_status: str) -> None:
+    connection_iterator = get_db_connection()
+    connection = next(connection_iterator)
+    try:
+        with connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE whatsapp_webhook_messages
+                    SET status = %s, updated_at = now()
+                    WHERE message_id = %s;
+                    """,
+                    (message_status, message_id),
+                )
+    finally:
+        connection_iterator.close()
+
+
+async def _process_message(sender: str, text: str) -> None:
+    conversation_id = uuid5(NAMESPACE_URL, f"whatsapp:{sender}")
+    lock = _conversation_locks.get(conversation_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _conversation_locks[conversation_id] = lock
+
+    async with lock:
+        state = await asyncio.to_thread(load_conversation, conversation_id)
+        agent = Agent(conversation_state=state)
+        answer_parts: list[str] = []
+        async for event in agent.stream_response(text):
+            if event.get("type") == "reset":
+                answer_parts.clear()
+            elif event.get("type") == "delta" and isinstance(event.get("text"), str):
+                answer_parts.append(event["text"])
+        answer = "".join(answer_parts).strip()
+        if not answer:
+            raise RuntimeError("The assistant returned an empty WhatsApp response.")
+
+        sent = await asyncio.to_thread(send_whatsapp_message, sender, answer)
+        if not sent:
+            raise RuntimeError("Meta did not accept the WhatsApp reply.")
+        await asyncio.to_thread(save_conversation, conversation_id, agent.export_state())

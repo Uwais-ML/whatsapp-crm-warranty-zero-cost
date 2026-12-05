@@ -37,6 +37,8 @@ The repository includes a `Dockerfile` and `docker-compose.yml` so you can build
    - `GEMINI_API_KEY` (or `GOOGLE_API_KEY` / `EMBEDDING`)
    - `ADMIN_API_TOKEN`
    - *(Optional for live WhatsApp)* `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID`
+   - `WHATSAPP_VERIFY_TOKEN` (custom secret used for Meta's webhook handshake)
+   - `WHATSAPP_APP_SECRET` (Meta app secret used to validate webhook signatures)
    - *(Note: `docker-compose.yml` automatically sets `DATABASE_URL` to connect to the `db` container; for local non-Docker runs, set `DATABASE_URL` in `.env`.)*
 
 2. **Build and start the containers:**
@@ -90,6 +92,22 @@ python3 -m http.server 5173 --directory Frontend
 ```
 
 Then open **`http://localhost:5173`** in your browser. In **Settings**, set the Public API to `http://localhost:8000`, Admin API to `http://localhost:8001`, and enter your `ADMIN_API_TOKEN`.
+
+### Meta WhatsApp Webhook
+
+The public API exposes `GET /webhook` for Meta's verification handshake and
+`POST /webhook` for signed notifications. Configure `WHATSAPP_VERIFY_TOKEN`
+and `WHATSAPP_APP_SECRET` in `.env`; keep the app secret private. The verify
+token is a separate custom value and must match the value entered in Meta.
+
+Set Meta's callback URL to `https://<your-public-host>/webhook`. Meta requires
+a publicly reachable HTTPS URL, so `http://localhost:8000/webhook` is only
+useful locally; use a secure tunnel or deploy the API to test callbacks.
+Incoming text messages are passed to the existing assistant and its replies
+are sent through the WhatsApp Cloud API. Delivery status notifications are
+accepted and logged. Non-text inbound messages are acknowledged but not handled.
+Webhook signatures are checked with `WHATSAPP_APP_SECRET`, and duplicate
+message IDs are deduplicated in PostgreSQL.
 
 ---
 

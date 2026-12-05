@@ -16,9 +16,11 @@ from Agent.Agent import Agent
 from Backend.chat_sessions import load_conversation, save_conversation
 from Backend.cors import configure_frontend_cors
 from Backend.database import get_db_connection
+from Backend.whatsapp_webhook import router as whatsapp_webhook_router
 
 app = FastAPI(title="Laptop Repair Public API")
 configure_frontend_cors(app)
+app.include_router(whatsapp_webhook_router)
 logger = logging.getLogger(__name__)
 _conversation_locks: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
 
