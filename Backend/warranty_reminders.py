@@ -18,7 +18,10 @@ def send_whatsapp_message(phone_number: str, text: str) -> bool:
         print(f"[DRY-RUN WhatsApp -> {phone_number}]: {text}")
         return True
 
-    url = f"https://graph.facebook.com/v20.0/{phone_id}/messages"
+    api_base_url = os.getenv(
+        "WHATSAPP_GRAPH_API_BASE_URL", "https://graph.facebook.com/v20.0"
+    ).rstrip("/")
+    url = f"{api_base_url}/{phone_id}/messages"
     payload = json.dumps(
         {
             "messaging_product": "whatsapp",

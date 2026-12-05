@@ -108,6 +108,9 @@ are sent through the WhatsApp Cloud API. Delivery status notifications are
 accepted and logged. Non-text inbound messages are acknowledged but not handled.
 Webhook signatures are checked with `WHATSAPP_APP_SECRET`, and duplicate
 message IDs are deduplicated in PostgreSQL.
+Run `PYTHONPATH=. pytest -q Tests/test_whatsapp_webhook.py` to test the full
+webhook-to-reply flow against a local WhatsApp Cloud API simulator. The test
+does not contact Meta or send real messages.
 
 ---
 

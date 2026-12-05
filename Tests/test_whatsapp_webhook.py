@@ -7,6 +7,7 @@ from uuid import NAMESPACE_URL, uuid5
 from fastapi.testclient import TestClient
 
 from Backend.Public_facing import app
+from Tests.whatsapp_sandbox import WhatsAppSandbox
 
 
 webhook = importlib.import_module("Backend.whatsapp_webhook")
@@ -97,12 +98,11 @@ def test_webhook_accepts_signed_status_updates(monkeypatch):
 
 def test_webhook_processes_text_and_sends_assistant_reply(monkeypatch):
     monkeypatch.setenv("WHATSAPP_APP_SECRET", "test-app-secret")
-    monkeypatch.setenv("WHATSAPP_TOKEN", "test-access-token")
+    monkeypatch.setenv("WHATSAPP_TOKEN", "sandbox-access-token")
     monkeypatch.setenv("WHATSAPP_PHONE_NUMBER_ID", "test-phone-id")
     monkeypatch.setattr(webhook, "_claim_message", lambda _message_id: True)
     statuses = []
     saved = []
-    sent = []
 
     monkeypatch.setattr(
         webhook,
@@ -114,11 +114,6 @@ def test_webhook_processes_text_and_sends_assistant_reply(monkeypatch):
         webhook,
         "save_conversation",
         lambda conversation_id, state: saved.append((conversation_id, state)),
-    )
-    monkeypatch.setattr(
-        webhook,
-        "send_whatsapp_message",
-        lambda recipient, text: sent.append((recipient, text)) or True,
     )
 
     class FakeAgent:
@@ -157,13 +152,22 @@ def test_webhook_processes_text_and_sends_assistant_reply(monkeypatch):
     }
     body, headers = _signed_headers(payload)
 
-    with TestClient(app) as client:
-        response = client.post("/webhook", content=body, headers=headers)
+    with WhatsAppSandbox(access_token="sandbox-access-token") as sandbox:
+        monkeypatch.setenv("WHATSAPP_GRAPH_API_BASE_URL", sandbox.api_base_url)
+        with TestClient(app) as client:
+            response = client.post("/webhook", content=body, headers=headers)
+        assert sandbox.messages == [
+            {
+                "id": "wamid.sandbox.1",
+                "phone_number_id": "test-phone-id",
+                "to": "12025550147",
+                "text": "Hi there!",
+            }
+        ]
 
     expected_conversation_id = uuid5(NAMESPACE_URL, "whatsapp:12025550147")
     assert response.status_code == 200
     assert response.json()["messages_processed"] == 1
-    assert sent == [("12025550147", "Hi there!")]
     assert saved == [
         (
             expected_conversation_id,
