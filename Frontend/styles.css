@@ -367,6 +367,20 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
 .demo-record strong { color: #36465f; font-size: 10px; }
 .demo-record small { display: block; margin-top: 4px; color: #8a96a8; font-size: 9px; }
 .crm-placeholder { padding: 20px; border: 1px dashed #dce4ef; border-radius: 10px; color: #8692a4; background: #fafbfd; text-align: center; font-size: 10px; line-height: 1.65; }
+.crm-customer-form { display: grid; gap: 9px; margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid #e8edf3; }
+.crm-customer-form .field, .crm-payment-form .field { gap: 5px; }
+.crm-customer-form .field span, .crm-payment-form .field span { font-size: 9px; }
+.crm-customer-form input, .crm-payment-form input, .crm-payment-form select { min-height: 34px; font-size: 10px; }
+.crm-customer-form .button { width: 100%; }
+.crm-history-section { display: grid; gap: 9px; margin-top: 20px; }
+.crm-history-section h3, .crm-payment-form h3 { margin: 0; color: #34435b; font-family: "Manrope", sans-serif; font-size: 12px; }
+.crm-history-card { padding: 11px 12px; border: 1px solid #e8edf3; border-radius: 9px; background: #fff; }
+.crm-history-card > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.crm-history-card strong { color: #35445e; font-size: 10px; }
+.crm-history-card p { margin: 7px 0 5px; color: #596a81; font-size: 10px; line-height: 1.5; }
+.crm-history-card small { color: #8995a7; font-size: 8px; }
+.crm-payment-form { display: grid; gap: 10px; margin-top: 20px; padding: 14px; border: 1px solid #e4eaf2; border-radius: 10px; background: #fafbfd; }
+.crm-payment-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
 
 .owner-chat-layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(245px, .75fr); min-height: 520px; padding: 0; overflow: hidden; }
 .chat-preview { display: flex; min-height: 520px; flex-direction: column; border-right: 1px solid var(--line); }
@@ -526,4 +540,20 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+.offer-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  background: var(--surface, #ffffff);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.managed-offer-main p,
+.offer-preview-copy small {
+  overflow-wrap: anywhere;
+  line-height: 1.4;
 }

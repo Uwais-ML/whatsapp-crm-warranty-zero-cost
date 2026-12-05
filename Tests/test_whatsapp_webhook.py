@@ -215,3 +215,87 @@ def test_webhook_skips_duplicate_messages(monkeypatch):
 
     assert response.status_code == 200
     assert response.json()["messages_processed"] == 0
+
+
+def test_twilio_webhook_rejects_invalid_signature(monkeypatch):
+    monkeypatch.setenv("TWILIO_ACCOUNT_SID", "AC-test")
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "twilio-secret")
+    monkeypatch.setenv("TWILIO_WHATSAPP_FROM", "whatsapp:+17372212163")
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/twilio/webhook",
+            data={"MessageSid": "SM123", "From": "whatsapp:+918691899367", "Body": "Hi"},
+            headers={"X-Twilio-Signature": "invalid"},
+        )
+
+    assert response.status_code == 401
+
+
+def test_twilio_webhook_processes_message_and_replies(monkeypatch):
+    import base64
+    import hashlib
+    import hmac
+
+    monkeypatch.setenv("TWILIO_ACCOUNT_SID", "AC-test")
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "twilio-secret")
+    monkeypatch.setenv("TWILIO_WHATSAPP_FROM", "whatsapp:+17372212163")
+
+    class FakeAgent:
+        def __init__(self, conversation_state=None):
+            self.conversation_state = conversation_state
+
+        async def stream_response(self, _text):
+            yield {"type": "delta", "text": "Hello from bot!"}
+
+        def export_state(self):
+            return {"messages": [{"role": "assistant", "content": "Hello from bot!"}]}
+
+    sent = []
+    saved = []
+    statuses = []
+    monkeypatch.setattr(webhook, "Agent", FakeAgent)
+    monkeypatch.setattr(webhook, "load_conversation", lambda _cid: None)
+    monkeypatch.setattr(
+        webhook,
+        "save_conversation",
+        lambda cid, state: saved.append((cid, state)),
+    )
+    monkeypatch.setattr(webhook, "_claim_message", lambda _mid: True)
+    monkeypatch.setattr(
+        webhook,
+        "_set_message_status",
+        lambda mid, st: statuses.append((mid, st)),
+    )
+    monkeypatch.setattr(
+        webhook,
+        "send_whatsapp_message",
+        lambda phone, text, **kwargs: sent.append((phone, text, kwargs)) or True,
+    )
+
+    form = {"MessageSid": "SM-twilio-1", "From": "whatsapp:+918691899367", "Body": "Need help"}
+    url = "https://demo.ngrok-free.app/twilio/webhook"
+    payload = url + "".join(f"{k}{v}" for k, v in sorted(form.items()))
+    sig = base64.b64encode(
+        hmac.new(b"twilio-secret", payload.encode("utf-8"), hashlib.sha1).digest()
+    ).decode("ascii")
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/twilio/webhook",
+            data=form,
+            headers={
+                "X-Twilio-Signature": sig,
+                "X-Forwarded-Proto": "https",
+                "Host": "demo.ngrok-free.app",
+            },
+        )
+
+    assert response.status_code == 200
+    assert (
+        response.text
+        == '<?xml version="1.0" encoding="UTF-8"?><Response><Message>Hello from bot!</Message></Response>'
+    )
+    assert sent == []
+    assert statuses == [("SM-twilio-1", "processed")]
+    assert len(saved) == 1

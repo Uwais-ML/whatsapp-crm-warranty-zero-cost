@@ -11,9 +11,9 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./styles.css?v=3" />
     <link rel="stylesheet" href="./warranty-lab.css" />
-    <script src="./app.js" defer></script>
+    <script src="./app.js?v=3" defer></script>
     <script src="./warranty-lab.js" type="module"></script>
   </head>
   <body>
@@ -46,7 +46,6 @@
           <div class="sidebar-label sidebar-label-spaced">CUSTOMER TOOLS</div>
           <button class="nav-item" data-page="crm">
             <span class="nav-icon">◉</span><span>Customer CRM</span>
-            <span class="nav-badge demo-badge">DEMO</span>
           </button>
           <button class="nav-item" data-page="warranties">
             <span class="nav-icon">◷</span><span>Warranty lab</span>
@@ -168,7 +167,7 @@
                 </div>
                 <div class="notice-card">
                   <span class="notice-icon">i</span>
-                  <p><strong>Some modules are previews.</strong> CRM records, broadcasts, and WhatsApp messaging are not connected to the backend yet.</p>
+                  <p><strong>Some modules are previews.</strong> Broadcasts and WhatsApp messaging are not connected to the backend yet.</p>
                 </div>
               </article>
             </div>
@@ -278,14 +277,19 @@
 
           <section class="page" data-view="crm">
             <div class="page-heading heading-with-action">
-              <div><p class="eyebrow">CUSTOMER RELATIONSHIPS</p><h1>Customer CRM <span class="status-tag demo-tag">Demo data</span></h1><p class="page-subtitle">A visual preview of the customer workspace from the reference dashboard.</p></div>
-              <span class="status-tag neutral-tag">Not connected to customer records</span>
+              <div><p class="eyebrow">CUSTOMER RELATIONSHIPS</p><h1>Customer CRM <span class="status-tag neutral-tag">Live records</span></h1><p class="page-subtitle">Customers are matched by phone. Appointments and manually logged payments appear in their history.</p></div>
+              <button class="button button-secondary" data-action="refresh-customers" type="button">Refresh customers</button>
             </div>
             <div class="crm-layout panel">
               <aside class="client-column">
-                <div class="client-search"><span>⌕</span><input id="clientSearch" type="search" placeholder="Search demo customers" /></div>
+                <form id="customerForm" class="crm-customer-form">
+                  <label class="field"><span>Phone number</span><input name="phone" type="tel" required maxlength="40" placeholder="Customer phone" /></label>
+                  <label class="field"><span>Name <small>(optional)</small></span><input name="customer_name" type="text" maxlength="120" placeholder="Customer name" /></label>
+                  <button class="button button-primary button-full" type="submit">Add or update customer</button>
+                </form>
+                <div class="client-search"><span>⌕</span><input id="clientSearch" type="search" placeholder="Search customers by name or phone" /></div>
                 <div class="client-filters" id="clientFilters">
-                  <button class="filter-chip selected" data-filter="all">All</button><button class="filter-chip" data-filter="repair">Repairs</button><button class="filter-chip" data-filter="sales">Sales</button>
+                  <button class="filter-chip selected" data-filter="all">All</button><button class="filter-chip" data-filter="cases">With cases</button><button class="filter-chip" data-filter="payments">With payments</button>
                 </div>
                 <div id="clientList" class="client-list"></div>
               </aside>
@@ -295,13 +299,13 @@
 
           <section class="page" data-view="warranties">
             <div class="page-heading heading-with-action">
-              <div><p class="eyebrow">CUSTOMER WARRANTY SANDBOX</p><h1>Warranty reminder lab <span class="status-tag demo-tag">No live sending</span></h1><p class="page-subtitle">Set different expiry dates per customer, then move simulated time forward to inspect each reminder.</p></div>
+              <div><p class="eyebrow">CUSTOMER WARRANTY SANDBOX</p><h1>Warranty reminder lab <span class="status-tag demo-tag">Manual Twilio tests</span></h1><p class="page-subtitle">Preview reminders by simulated date, then optionally send one selected preview to its warranty phone number.</p></div>
               <button class="button button-secondary" data-action="refresh-warranties" type="button">↻ Refresh records</button>
             </div>
 
             <div class="notice-card warranty-safety-note">
               <span class="notice-icon">i</span>
-              <p><strong>Sandbox only.</strong> Advancing days creates previews in this portal. It never sends WhatsApp messages or marks a real reminder as sent.</p>
+              <p><strong>Simulation does not send.</strong> Previewing or advancing dates never contacts WhatsApp or marks reminders sent. To send a real test, use <strong>Send this preview via Twilio</strong> on a due preview and confirm; it goes only to that warranty's phone number.</p>
             </div>
 
             <article class="panel warranty-simulation-controls">

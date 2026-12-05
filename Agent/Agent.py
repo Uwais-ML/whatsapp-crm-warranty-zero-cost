@@ -75,6 +75,42 @@ TOOL_PROGRESS_MESSAGES = {
     "check_working_hours": "Checking shop hours…",
     "search_knowledge": "Searching shop information…",
 }
+CODE_RESPONSE_PATTERN = re.compile(
+    r"```|(?:^|\n)\s*def\s+\w+\s*\(|"
+    r"(?:^|\n)\s*class\s+\w+(?:\([^)]*\))?\s*:|"
+    r"(?:^|\n)\s*from\s+[\w.]+\s+import\s+|"
+    r"(?:^|\n)\s*import\s+[\w.]+(?:\s+as\s+\w+)?\s*$|"
+    r"(?:^|\n)\s*(?:print|console\.log)\s*\(|"
+    r"(?:^|\n)\s*function\s+\w+\s*\(|"
+    r"(?:^|\n)\s*(?:const|let|var)\s+\w+\s*=|"
+    r"\b(?:here(?:['’]s| is)|below is)\s+(?:(?:some|a)\s+)?"
+    r"(?:python|javascript|typescript|java|c\+\+|programming)\s+"
+    r"(?:code|script|snippet)\b",
+    re.IGNORECASE,
+)
+UNAVAILABLE_CAPABILITY_PATTERN = re.compile(
+    r"\b(?:let me|i(?:'ll| will| can)|we(?:'ll| will| can))\s+"
+    r"(?:check|look up|verify|confirm|see)\b.{0,80}\b"
+    r"(?:stock|inventory|availability|whether\s+(?:we|the shop)\s+"
+    r"(?:have|has|carry|carries))\b|"
+    r"\b(?:we|our shop|the shop)\s+(?:have|has|carry|carries)\b"
+    r".{0,50}\b(?:in stock|stock|inventory)\b|"
+    r"\bin stock\b|\b(?:is|are)\s+currently\s+available\b|"
+    r"\b(?:i|we|the shop)\s+(?:(?:have|has)\s+)?"
+    r"(?:checked|verified|confirmed)\b.{0,80}\b"
+    r"(?:stock|inventory|availability)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+CODE_GUARDRAIL_RESPONSE = (
+    "I can help with laptop repairs and safe troubleshooting, but not provide "
+    "programming code. If a keyboard key is still not working after repair, "
+    "tell me the laptop model and which keys are affected, or contact the shop."
+)
+INVENTORY_GUARDRAIL_RESPONSE = (
+    "I can't verify live part stock in this chat. Tell me the laptop model and "
+    "which part you need, and I can help with compatibility information; please "
+    "contact the shop to confirm current availability."
+)
 
 
 class Agent:
@@ -119,7 +155,10 @@ class Agent:
                 "details in a separate turn. Use search_knowledge for questions "
                 "about repair methods, services, parts, prices, shop location, "
                 "or other facts covered by the shop documents; do not make those "
-                "facts up."
+                "facts up. You do not have an inventory or stock-checking tool, "
+                "so never claim that you checked stock or can verify live part "
+                "availability. Do not generate programming code; this assistant "
+                "is only for laptop-repair business support."
             ),
         }
         self._messages: list[dict[str, Any]] = [self._system_message]
@@ -149,6 +188,22 @@ class Agent:
             "max_completion_tokens": self.max_completion_tokens,
         }
 
+    @staticmethod
+    def _guard_response(prompt: str, response: str) -> str:
+        if CODE_RESPONSE_PATTERN.search(response):
+            logger.warning("Blocked an out-of-scope code response.")
+            if re.search(r"\bkeyboard\b", prompt, re.IGNORECASE):
+                return CODE_GUARDRAIL_RESPONSE
+            return (
+                "I can help with laptop repairs, parts, appointments, and shop "
+                "information, but not programming requests. Please ask me about "
+                "a laptop repair or service."
+            )
+        if UNAVAILABLE_CAPABILITY_PATTERN.search(response):
+            logger.warning("Blocked an unsupported inventory capability claim.")
+            return INVENTORY_GUARDRAIL_RESPONSE
+        return response
+
     def generate_response(self, prompt: str) -> str:
         if self._pending_appointment is not None:
             return self._resolve_pending_appointment(prompt)
@@ -165,7 +220,7 @@ class Agent:
             )
             message = response.choices[0].message
             if not message.tool_calls:
-                answer = message.content or ""
+                answer = self._guard_response(prompt, message.content or "")
                 self._messages.append({"role": "assistant", "content": answer})
                 return answer
             if tool_round == MAX_TOOL_ROUNDS:
@@ -174,7 +229,9 @@ class Agent:
             self._messages.append(
                 {
                     "role": "assistant",
-                    "content": message.content,
+                    "content": self._guard_response(
+                        prompt, message.content or ""
+                    ),
                     "tool_calls": [
                         {
                             "id": tool_call.id,
@@ -257,7 +314,6 @@ class Agent:
                     if first_token_ms is None:
                         first_token_ms = (time.perf_counter() - started_at) * 1000
                     text_parts.append(delta.content)
-                    yield {"type": "delta", "text": delta.content}
                 for tool_delta in delta.tool_calls or []:
                     tool_call = tool_calls.setdefault(
                         tool_delta.index,
@@ -278,11 +334,14 @@ class Agent:
                             )
 
             if not tool_calls:
+                answer = self._guard_response(prompt, "".join(text_parts))
                 self._messages.append(
-                    {"role": "assistant", "content": "".join(text_parts)}
+                    {"role": "assistant", "content": answer}
                 )
+                for start in range(0, len(answer), 80):
+                    yield {"type": "delta", "text": answer[start : start + 80]}
                 logger.info(
-                    "Agent response timings first_token_ms=%s total_ms=%.2f",
+                    "Agent response timings first_model_token_ms=%s total_ms=%.2f",
                     f"{first_token_ms:.2f}" if first_token_ms is not None else "none",
                     (time.perf_counter() - started_at) * 1000,
                 )

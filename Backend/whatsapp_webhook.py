@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
@@ -6,8 +7,10 @@ import logging
 import os
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl
 from uuid import NAMESPACE_URL, UUID, uuid5
 from weakref import WeakValueDictionary
+from xml.sax.saxutils import escape
 
 from dotenv import load_dotenv
 from fastapi import APIRouter, HTTPException, Request, status
@@ -58,15 +61,7 @@ def verify_webhook(request: Request) -> PlainTextResponse:
     return PlainTextResponse(challenge)
 
 
-@router.post("/webhook")
-async def receive_webhook(request: Request) -> dict[str, int | str]:
-    app_secret = os.getenv("WHATSAPP_APP_SECRET")
-    if not app_secret:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="WHATSAPP_APP_SECRET is not configured.",
-        )
-
+async def _read_bounded_body(request: Request) -> bytes:
     content_length = request.headers.get("content-length")
     if content_length:
         try:
@@ -91,7 +86,47 @@ async def receive_webhook(request: Request) -> dict[str, int | str]:
                 detail="Webhook payload is too large.",
             )
         body_parts.append(chunk)
-    body = b"".join(body_parts)
+    return b"".join(body_parts)
+
+
+def _twilio_request_url(request: Request) -> str:
+    """Reconstruct the public URL Twilio signed, accounting for reverse proxies like ngrok."""
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    url = f"{proto}://{host}{request.url.path}"
+    if request.url.query:
+        url = f"{url}?{request.url.query}"
+    return url
+
+
+def _verify_twilio_signature(
+    request_url: str,
+    params: list[tuple[str, str]],
+    signature: str,
+    auth_token: str,
+) -> bool:
+    payload = request_url + "".join(
+        f"{key}{value}" for key, value in sorted(params, key=lambda item: item[0])
+    )
+    digest = hmac.new(
+        auth_token.encode("utf-8"),
+        payload.encode("utf-8"),
+        hashlib.sha1,
+    ).digest()
+    expected = base64.b64encode(digest).decode("ascii")
+    return hmac.compare_digest(signature, expected)
+
+
+@router.post("/webhook")
+async def receive_webhook(request: Request) -> dict[str, int | str]:
+    app_secret = os.getenv("WHATSAPP_APP_SECRET")
+    if not app_secret:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="WHATSAPP_APP_SECRET is not configured.",
+        )
+
+    body = await _read_bounded_body(request)
     signature = request.headers.get("X-Hub-Signature-256", "")
     expected_signature = "sha256=" + hmac.new(
         app_secret.encode("utf-8"), body, hashlib.sha256
@@ -152,6 +187,68 @@ async def receive_webhook(request: Request) -> dict[str, int | str]:
         "messages_processed": processed,
         "status_updates": status_updates,
     }
+
+
+@router.post("/twilio/webhook", response_class=PlainTextResponse)
+async def receive_twilio_webhook(request: Request) -> PlainTextResponse:
+    """Receive incoming WhatsApp messages from Twilio Sandbox and reply via the AI agent."""
+    account_sid = os.getenv("TWILIO_ACCOUNT_SID")
+    auth_token = os.getenv("TWILIO_AUTH_TOKEN")
+    sender_number = os.getenv("TWILIO_WHATSAPP_FROM")
+    if not account_sid or not auth_token or not sender_number:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Twilio credentials are not configured.",
+        )
+
+    body = await _read_bounded_body(request)
+    try:
+        decoded_body = body.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Webhook body must be UTF-8 form data.",
+        ) from error
+
+    params = parse_qsl(decoded_body, keep_blank_values=True)
+    signature = request.headers.get("X-Twilio-Signature", "")
+    request_url = _twilio_request_url(request)
+    if not _verify_twilio_signature(request_url, params, signature, auth_token):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Twilio webhook signature.",
+        )
+
+    form = dict(params)
+    message_id = (form.get("MessageSid") or form.get("SmsMessageSid") or "").strip()
+    raw_from = (form.get("From") or "").strip()
+    text = (form.get("Body") or "").strip()
+
+    if not message_id or not raw_from or not text:
+        return PlainTextResponse("<Response></Response>", media_type="application/xml")
+
+    sender = raw_from.split(":", 1)[1].lstrip("+") if ":" in raw_from else raw_from.lstrip("+")
+    claimed = await asyncio.to_thread(_claim_message, message_id)
+    if not claimed:
+        return PlainTextResponse("<Response></Response>", media_type="application/xml")
+
+    try:
+        answer = await _process_message(
+            sender,
+            text,
+            send_reply=False,
+        )
+        await asyncio.to_thread(_set_message_status, message_id, "processed")
+    except Exception as error:
+        await asyncio.to_thread(_set_message_status, message_id, "failed")
+        logger.exception("Could not process an incoming Twilio WhatsApp message.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Twilio WhatsApp message processing failed.",
+        ) from error
+
+    twiml = f'<?xml version="1.0" encoding="UTF-8"?><Response><Message>{escape(answer)}</Message></Response>'
+    return PlainTextResponse(twiml, media_type="text/xml")
 
 
 def _extract_text_messages(payload: dict[str, Any]) -> list[tuple[str, str, str]]:
@@ -258,7 +355,12 @@ def _set_message_status(message_id: str, message_status: str) -> None:
         connection_iterator.close()
 
 
-async def _process_message(sender: str, text: str) -> None:
+async def _process_message(
+    sender: str,
+    text: str,
+    *,
+    send_reply: bool = True,
+) -> str:
     conversation_id = uuid5(NAMESPACE_URL, f"whatsapp:{sender}")
     lock = _conversation_locks.get(conversation_id)
     if lock is None:
@@ -278,7 +380,9 @@ async def _process_message(sender: str, text: str) -> None:
         if not answer:
             raise RuntimeError("The assistant returned an empty WhatsApp response.")
 
-        sent = await asyncio.to_thread(send_whatsapp_message, sender, answer)
-        if not sent:
-            raise RuntimeError("Meta did not accept the WhatsApp reply.")
+        if send_reply:
+            sent = await asyncio.to_thread(send_whatsapp_message, sender, answer)
+            if not sent:
+                raise RuntimeError("Meta did not accept the WhatsApp reply.")
         await asyncio.to_thread(save_conversation, conversation_id, agent.export_state())
+        return answer

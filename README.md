@@ -17,7 +17,11 @@ An AI-powered customer support and appointment-booking bot for a laptop repair b
   - `Retrival.py`: Performs child-vector similarity search and returns matching parent context.
 - **Public & Admin FastAPI Backends (`Backend/`)**:
   - **Public API (`Backend/Public_facing.py`)**: `POST /chat/stream`, `POST /appointments`, `GET /offers`, `GET /today`, `GET /working-hours`.
-  - **Admin API (`Backend/Admin_facing.py`)**: Bearer-token-protected (`ADMIN_API_TOKEN`) routes for managing offers, today's status, and working hours (`POST /admin/offers`, `PUT`/`DELETE /admin/offers/{offer_id}`, `PUT /admin/today`, `PUT /admin/working-hours`).
+  - **Admin API (`Backend/Admin_facing.py`)**: Bearer-token-protected (`ADMIN_API_TOKEN`) routes for offers, today's status, working hours, appointments, customer CRM, and warranties (`GET/POST /admin/warranties`, `GET/PUT /admin/warranties/schedule`, `POST /admin/warranties/simulate-day`).
+- **Customer CRM**:
+  - Matches customers by normalized phone number; appointment submissions create/update the customer and attach the case.
+  - Admins can add customers with optional names, view appointment/case and payment history, and manually log payments with amount/currency and an optional linked case.
+  - Displays case and payment counts. It does not count chat sessions, estimate AI cost, or call an LLM for customer summaries.
 - **Interactive Frontend Simulator (`Frontend/`)**:
   - WhatsApp-style bot simulator with message debouncing (800 ms quiet window, 2 s max wait), streaming responses, appointment request form, and business manager UI.
 - **Warranty Reminder Sandbox**:
@@ -40,6 +44,8 @@ The repository includes a `Dockerfile` and `docker-compose.yml` so you can build
    - `GEMINI_API_KEY` (or `GOOGLE_API_KEY` / `EMBEDDING`)
    - `ADMIN_API_TOKEN`
    - *(Optional for live WhatsApp)* `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID`
+   - To use Twilio instead, set `WHATSAPP_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_WHATSAPP_FROM` (for example, `whatsapp:+14155238886` for the Twilio Sandbox sender).
+   - *(Optional)* `TWILIO_WHATSAPP_CONTENT_SID` to send a configured Twilio Content template instead of a text body.
    - `WHATSAPP_VERIFY_TOKEN` (custom secret used for Meta's webhook handshake)
    - `WHATSAPP_APP_SECRET` (Meta app secret used to validate webhook signatures)
    - *(Note: `docker-compose.yml` automatically sets `DATABASE_URL` to connect to the `db` container; for local non-Docker runs, set `DATABASE_URL` in `.env`.)*
@@ -120,6 +126,21 @@ Run `PYTHONPATH=. pytest -q Tests/test_whatsapp_webhook.py` to test the full
 webhook-to-reply flow against a local WhatsApp Cloud API simulator. The test
 does not contact Meta or send real messages.
 
+### Twilio WhatsApp Sandbox
+
+Set the Twilio credentials and sender in `.env`, then set
+`WHATSAPP_PROVIDER=twilio` to route normal WhatsApp sends through Twilio. The
+recipient must have joined the Twilio WhatsApp Sandbox; store their number with
+its country code. In Warranty Lab, preview a date with a due reminder and use
+**Send this preview via Twilio** to request one real test message. The action
+requires confirmation, sends only to that warranty's phone number, and does not
+mark the reminder as delivered. A configured `TWILIO_WHATSAPP_CONTENT_SID`
+uses the corresponding Twilio template; otherwise the preview text is sent.
+For warranty-only scheduled testing, set `WARRANTY_REMINDER_PROVIDER=twilio`
+instead of the global provider setting. This sends to every warranty record due
+when the reminder check runs, while leaving other app messages on their current
+provider.
+
 ---
 
 ## Running Tests
@@ -137,4 +158,15 @@ RUN_RAG_EVALUATION=1 RUN_API_LATENCY_TESTS=1 PYTHONPATH=. pytest -q -s
 RUN_LIVE_AGENT_TESTS=1 PYTHONPATH=. pytest Tests/test_agentic_workflows.py -q
 python3 Tests/frontend_traffic.py
 python3 -m Tests.api_traffic
+python3 -m Tests.rag_agent_traffic --confirm-test-database
 ```
+
+Agent outputs are checked before being returned: code-like responses are
+replaced with repair-scope guidance, and claims to check or know live part stock
+are replaced with a notice that availability must be confirmed with the shop.
+Streaming responses are buffered until this check passes so unfiltered text is
+not sent to the browser; this means answer text starts streaming only after the
+model has finished generating it. The knowledge-search tool is not an
+inventory checker.
+The RAG/Agent load test uses stored embeddings and a mocked chat model; it does
+not call external AI services.

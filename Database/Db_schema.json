@@ -114,7 +114,77 @@
           "type": "text",
           "nullable": false
         },
+        "customer_id": {
+          "type": "bigint",
+          "nullable": true,
+          "references": "customers.id"
+        },
         "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        }
+      }
+    },
+    "customers": {
+      "columns": {
+        "id": {
+          "type": "bigserial",
+          "primary_key": true
+        },
+        "phone": {
+          "type": "text",
+          "nullable": false
+        },
+        "normalized_phone": {
+          "type": "text",
+          "nullable": false,
+          "unique": true
+        },
+        "customer_name": {
+          "type": "text",
+          "nullable": true
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "updated_at": {
+          "type": "timestamptz",
+          "nullable": false
+        }
+      }
+    },
+    "customer_payments": {
+      "columns": {
+        "id": {
+          "type": "bigserial",
+          "primary_key": true
+        },
+        "customer_id": {
+          "type": "bigint",
+          "nullable": false,
+          "references": "customers.id",
+          "on_delete": "cascade"
+        },
+        "appointment_id": {
+          "type": "bigint",
+          "nullable": true,
+          "references": "appointments.id",
+          "on_delete": "set null"
+        },
+        "amount": {
+          "type": "numeric(12,2)",
+          "nullable": false
+        },
+        "currency": {
+          "type": "char(3)",
+          "nullable": false
+        },
+        "note": {
+          "type": "text",
+          "nullable": false
+        },
+        "paid_at": {
           "type": "timestamptz",
           "nullable": false
         }
@@ -162,6 +232,13 @@
     "ALTER TABLE pdf_chunks ADD COLUMN IF NOT EXISTS parent_id bigint REFERENCES pdf_parents(id) ON DELETE CASCADE;",
     "CREATE TABLE IF NOT EXISTS business_data (record_type text NOT NULL CHECK (record_type IN ('offer', 'today', 'working_hours')), record_key text NOT NULL, data jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (record_type, record_key));",
     "CREATE TABLE IF NOT EXISTS appointments (id bigserial PRIMARY KEY, customer_name text NOT NULL, phone text NOT NULL, laptop_model text NOT NULL, issue text NOT NULL, preferred_date date NOT NULL, preferred_time time NOT NULL, status text NOT NULL DEFAULT 'requested', created_at timestamptz NOT NULL DEFAULT now());",
+    "CREATE TABLE IF NOT EXISTS customers (id bigserial PRIMARY KEY, phone text NOT NULL, normalized_phone text NOT NULL UNIQUE, customer_name text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());",
+    "ALTER TABLE appointments ADD COLUMN IF NOT EXISTS customer_id bigint REFERENCES customers(id);",
+    "INSERT INTO customers (phone, normalized_phone, customer_name) SELECT DISTINCT ON (normalized_phone) phone, normalized_phone, NULLIF(customer_name, '') FROM (SELECT phone, regexp_replace(phone, '[^0-9]', '', 'g') AS normalized_phone, customer_name, created_at FROM appointments WHERE phone IS NOT NULL AND btrim(phone) <> '') AS existing_customers WHERE normalized_phone <> '' ORDER BY normalized_phone, created_at DESC ON CONFLICT (normalized_phone) DO NOTHING;",
+    "UPDATE appointments AS a SET customer_id = c.id FROM customers AS c WHERE a.customer_id IS NULL AND c.normalized_phone = regexp_replace(a.phone, '[^0-9]', '', 'g');",
+    "CREATE INDEX IF NOT EXISTS appointments_customer_id_idx ON appointments(customer_id);",
+    "CREATE TABLE IF NOT EXISTS customer_payments (id bigserial PRIMARY KEY, customer_id bigint NOT NULL REFERENCES customers(id) ON DELETE CASCADE, appointment_id bigint REFERENCES appointments(id) ON DELETE SET NULL, amount numeric(12,2) NOT NULL CHECK (amount > 0), currency char(3) NOT NULL, note text NOT NULL DEFAULT '', paid_at timestamptz NOT NULL DEFAULT now());",
+    "CREATE INDEX IF NOT EXISTS customer_payments_customer_id_idx ON customer_payments(customer_id);",
     "CREATE TABLE IF NOT EXISTS agent_conversations (conversation_id uuid PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());",
     "CREATE TABLE IF NOT EXISTS whatsapp_webhook_messages (message_id text PRIMARY KEY, status text NOT NULL CHECK (status IN ('processing', 'processed', 'failed')), updated_at timestamptz NOT NULL DEFAULT now());"
   ]

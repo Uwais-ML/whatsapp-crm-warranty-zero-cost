@@ -1,15 +1,19 @@
 from datetime import date
 
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 
+from Backend import admin_warranties
 from Backend.admin_warranties import (
     ReminderScheduleInput,
+    SendWarrantyTestInput,
     SimulationInput,
     WarrantyInput,
     get_reminder_schedule,
     save_reminder_schedule,
     save_warranty,
+    send_warranty_test_message,
     simulate_warranty_day,
 )
 
@@ -37,6 +41,16 @@ class FakeWarrantyAdminCursor:
             return
         if normalized_query.startswith("select reminder_days"):
             self.row = (self.reminder_days,)
+            return
+        if (
+            normalized_query.startswith("select phone_number")
+            and "where phone_number = %s" in normalized_query
+        ):
+            phone_number = (params or (None,))[0]
+            self.row = next(
+                (warranty for warranty in self.warranties if warranty[0] == phone_number),
+                None,
+            )
             return
         if normalized_query.startswith("select phone_number"):
             self.rows = self.warranties
@@ -154,3 +168,61 @@ def test_simulation_previews_due_customers_without_sending():
         event["delivery_status"] == "Sandbox preview — not sent"
         for event in result["events"]
     )
+
+
+def test_twilio_test_message_sends_only_a_due_preview(monkeypatch):
+    connection = FakeWarrantyAdminConnection(
+        [("14155550101", "Asha", "ThinkPad", date(2030, 1, 11))]
+    )
+    sent = []
+
+    def fake_send(phone_number, message):
+        sent.append((phone_number, message))
+        return "SM-test-message"
+
+    monkeypatch.setattr(admin_warranties, "send_twilio_whatsapp_message", fake_send)
+    result = send_warranty_test_message(
+        SendWarrantyTestInput(
+            phone_number="+1 (415) 555-0101",
+            simulation_date=date(2030, 1, 1),
+        ),
+        connection,
+    )
+
+    assert result == {
+        "status": "accepted",
+        "message_sid": "SM-test-message",
+        "phone_number": "14155550101",
+        "simulation_date": "2030-01-01",
+    }
+    assert sent == [
+        (
+            "14155550101",
+            "Hi Asha, your warranty for ThinkPad is due in 10 days "
+            "(expires 2030-01-11). Reply here if you'd like to schedule a checkup or extend it!",
+        )
+    ]
+
+
+def test_twilio_test_message_rejects_non_milestone_dates(monkeypatch):
+    connection = FakeWarrantyAdminConnection(
+        [("14155550101", "Asha", "ThinkPad", date(2030, 1, 11))]
+    )
+    sent = []
+    monkeypatch.setattr(
+        admin_warranties,
+        "send_twilio_whatsapp_message",
+        lambda phone_number, message: sent.append((phone_number, message)),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        send_warranty_test_message(
+            SendWarrantyTestInput(
+                phone_number="14155550101",
+                simulation_date=date(2030, 1, 2),
+            ),
+            connection,
+        )
+
+    assert error.value.status_code == 409
+    assert sent == []

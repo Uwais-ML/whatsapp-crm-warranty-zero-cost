@@ -71,7 +71,6 @@ def test_stream_response_collects_tool_call_and_emits_final_answer(monkeypatch):
     events = asyncio.run(collect())
 
     assert events == [
-        {"type": "delta", "text": "Checking offers..."},
         {"type": "reset"},
         {"type": "status", "text": "Checking current offers…"},
         {"type": "delta", "text": "A screen repair offer is available."},

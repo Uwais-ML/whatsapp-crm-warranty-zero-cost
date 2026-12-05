@@ -8,13 +8,6 @@ const DAYS = [
   ["sunday", "Sun"],
 ];
 
-const demoClients = [
-  { id: "c1", name: "Demo customer 01", phone: "000-000-0101", type: "repair", summary: "Screen replacement", initials: "01" },
-  { id: "c2", name: "Demo customer 02", phone: "000-000-0102", type: "sales", summary: "Laptop enquiry", initials: "02" },
-  { id: "c3", name: "Demo customer 03", phone: "000-000-0103", type: "repair", summary: "Battery check", initials: "03" },
-  { id: "c4", name: "Demo customer 04", phone: "000-000-0104", type: "sales", summary: "Purchase follow-up", initials: "04" },
-];
-
 const state = {
   page: "overview",
   publicUrl: localStorage.getItem("repairPublicApiUrl") || "http://localhost:8000",
@@ -23,9 +16,10 @@ const state = {
   offers: [],
   today: null,
   schedule: null,
-  selectedClient: demoClients[0].id,
+  clients: [],
+  customerProfile: null,
+  selectedClient: null,
   clientFilter: "all",
-  clientTab: "repairs",
   offerEditingId: "",
   simulatorBusy: false,
   conversationId: sessionStorage.getItem("repairConversationId") || crypto.randomUUID(),
@@ -89,6 +83,7 @@ function setPage(page) {
     simulator: "Bot simulator",
     broadcasts: "Broadcasts",
   })[page] || "Overview";
+  if (page === "crm") refreshCustomerData();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -146,6 +141,7 @@ function isApiReachable(result) {
 
 async function refreshBusinessData(showMessage = false) {
   loadAdminAppointments();
+  refreshCustomerData();
   updateApiPill("checking", "Checking connection");
   const [offersResult, todayResult, hoursResult] = await Promise.allSettled([
     apiRequest(state.publicUrl, "/offers"),
@@ -472,6 +468,7 @@ async function submitAppointment(event) {
     setToast("Appointment request submitted. The shop still needs to confirm it.");
     form.reset();
     $("input[name='preferred_date']", form).min = currentDateInputValue();
+    await Promise.all([loadAdminAppointments(), refreshCustomerData()]);
   } catch (error) {
     setToast(error.message, "error");
   } finally {
@@ -481,52 +478,183 @@ async function submitAppointment(event) {
 
 function clientMarkup(client) {
   const selected = client.id === state.selectedClient;
+  const name = client.customer_name || "Unnamed customer";
+  const activity = `${client.case_count} case${client.case_count === 1 ? "" : "s"} · ${client.payment_count} payment${client.payment_count === 1 ? "" : "s"}`;
+  const initials = name === "Unnamed customer" ? "?" : name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
   return `<button class="client-card${selected ? " selected" : ""}" data-client-id="${client.id}">
-    <span class="avatar">${escapeHtml(client.initials)}</span>
-    <span class="client-card-copy"><strong>${escapeHtml(client.name)}</strong><small>${escapeHtml(client.summary)}</small></span>
+    <span class="avatar">${escapeHtml(initials)}</span>
+    <span class="client-card-copy"><strong>${escapeHtml(name)}</strong><small>${escapeHtml(client.phone)} · ${escapeHtml(activity)}</small></span>
   </button>`;
 }
 
 function renderClients() {
   const search = ($("#clientSearch").value || "").trim().toLowerCase();
-  const filtered = demoClients.filter((client) => {
-    const matchesText = `${client.name} ${client.phone} ${client.summary}`.toLowerCase().includes(search);
-    const matchesType = state.clientFilter === "all" || client.type === state.clientFilter;
+  const filtered = state.clients.filter((client) => {
+    const matchesText = `${client.customer_name || ""} ${client.phone}`.toLowerCase().includes(search);
+    const matchesType = state.clientFilter === "all"
+      || (state.clientFilter === "cases" && client.case_count > 0)
+      || (state.clientFilter === "payments" && client.payment_count > 0);
     return matchesText && matchesType;
   });
   $("#clientList").innerHTML = filtered.length
     ? filtered.map(clientMarkup).join("")
-    : '<div class="empty-inline">No demo customers match this search.</div>';
+    : '<div class="empty-inline">No customers match. Add a customer by phone or submit an appointment.</div>';
 
-  const client = demoClients.find((item) => item.id === state.selectedClient) || demoClients[0];
-  const detail = $("#clientDetail");
-  detail.innerHTML = `
-    <div class="client-profile-head">
-      <span class="avatar">${escapeHtml(client.initials)}</span>
-      <div><h2>${escapeHtml(client.name)}</h2><p>${escapeHtml(client.phone)} · Demo profile</p></div>
-      <span class="status-tag demo-tag">Sample only</span>
-    </div>
-    <div class="client-tabs">
-      ${["purchases", "repairs", "visits", "referrals"].map((tab) => `<button class="client-tab${state.clientTab === tab ? " selected" : ""}" data-client-tab="${tab}">${tab[0].toUpperCase()}${tab.slice(1)}</button>`).join("")}
-    </div>
-    <div class="client-tab-content">${clientTabContent(client)}</div>
-    <div class="notice-card compact-notice"><span class="notice-icon">i</span><p>This customer profile is demo data. The backend does not currently store or retrieve CRM records.</p></div>`;
+  renderCustomerDetail();
 }
 
-function clientTabContent(client) {
-  const title = {
-    purchases: "Recent purchase",
-    repairs: "Repair history",
-    visits: "Shop visit",
-    referrals: "Referral activity",
-  }[state.clientTab];
-  const details = {
-    purchases: "Laptop enquiry · Sample record",
-    repairs: `${client.summary} · Sample record`,
-    visits: "Walk-in visit · Sample record",
-    referrals: "No referrals in this sample",
-  }[state.clientTab];
-  return `<div class="demo-record"><span><strong>${title}</strong><small>${details}</small></span><span class="muted small-text">Demo</span></div><div class="crm-placeholder">Customer purchases, repairs, visits, and referrals will be connected when CRM endpoints are available.</div>`;
+function renderCustomerDetail() {
+  const detail = $("#clientDetail");
+  if (!state.adminToken) {
+    detail.innerHTML = '<div class="crm-placeholder">Enter the admin API token in Settings to view and manage customer records.</div>';
+    return;
+  }
+  const customer = state.customerProfile?.id === state.selectedClient
+    ? state.customerProfile
+    : state.clients.find((item) => item.id === state.selectedClient);
+  if (!customer) {
+    detail.innerHTML = '<div class="crm-placeholder">Select a customer, add one by phone, or submit an appointment request.</div>';
+    return;
+  }
+  if (!Array.isArray(customer.cases) || !Array.isArray(customer.payments)) {
+    detail.innerHTML = '<div class="crm-placeholder">Loading customer history…</div>';
+    return;
+  }
+
+  const name = customer.customer_name || "Unnamed customer";
+  const initials = name === "Unnamed customer" ? "?" : name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
+  const caseOptions = customer.cases.map((item) => (
+    `<option value="${item.id}">Case #${item.id} · ${escapeHtml(item.laptop_model)}</option>`
+  )).join("");
+  const cases = customer.cases.length
+    ? customer.cases.map((item) => `
+      <article class="crm-history-card">
+        <div><strong>Case #${item.id} · ${escapeHtml(item.laptop_model)}</strong><span class="status-tag neutral-tag">${escapeHtml(item.status)}</span></div>
+        <p>${escapeHtml(item.issue)}</p>
+        <small>Preferred: ${escapeHtml(item.preferred_date || "—")} at ${escapeHtml(item.preferred_time || "—")} · Created ${escapeHtml(item.created_at || "—")}</small>
+      </article>`).join("")
+    : '<p class="muted small-text">No appointment cases recorded.</p>';
+  const payments = customer.payments.length
+    ? customer.payments.map((item) => `
+      <article class="crm-history-card">
+        <div><strong>${escapeHtml(item.currency)} ${escapeHtml(item.amount)}</strong><small>Payment #${item.id}</small></div>
+        <p>${escapeHtml(item.note || "Payment logged by admin.")}</p>
+        <small>${escapeHtml(item.paid_at || "—")}${item.appointment_id ? ` · Linked to case #${item.appointment_id}` : ""}</small>
+      </article>`).join("")
+    : '<p class="muted small-text">No payments logged.</p>';
+
+  detail.innerHTML = `
+    <div class="client-profile-head">
+      <span class="avatar">${escapeHtml(initials)}</span>
+      <div><h2>${escapeHtml(name)}</h2><p>${escapeHtml(customer.phone)}</p></div>
+      <span class="status-tag neutral-tag">${customer.case_count} cases · ${customer.payment_count} payments</span>
+    </div>
+    <section class="crm-history-section"><h3>Appointment and repair history</h3>${cases}</section>
+    <section class="crm-history-section"><h3>Payments</h3>${payments}</section>
+    <form id="paymentForm" class="crm-payment-form">
+      <h3>Log a payment</h3>
+      <div class="crm-payment-fields">
+        <label class="field"><span>Amount</span><input name="amount" type="number" min="0.01" step="0.01" required /></label>
+        <label class="field"><span>Currency code</span><input name="currency" type="text" minlength="3" maxlength="3" pattern="[A-Za-z]{3}" required placeholder="e.g. INR" /></label>
+      </div>
+      <label class="field"><span>Related case <small>(optional)</small></span><select name="appointment_id"><option value="">General payment</option>${caseOptions}</select></label>
+      <label class="field"><span>Note <small>(optional)</small></span><input name="note" type="text" maxlength="500" placeholder="Repair payment, part purchase…" /></label>
+      <button class="button button-primary" type="submit">Save payment</button>
+    </form>`;
+}
+
+async function refreshCustomerData(showMessage = false) {
+  if (!$("#clientList")) return;
+  if (!state.adminToken) {
+    state.clients = [];
+    state.customerProfile = null;
+    state.selectedClient = null;
+    renderClients();
+    return;
+  }
+  try {
+    state.clients = await apiRequest(state.adminUrl, "/admin/customers", {}, true);
+    if (!state.clients.some((client) => client.id === state.selectedClient)) {
+      state.selectedClient = state.clients[0]?.id ?? null;
+    }
+    state.customerProfile = null;
+    renderClients();
+    if (state.selectedClient !== null) await loadCustomerProfile(state.selectedClient);
+    if (showMessage) setToast("Customer records refreshed.");
+  } catch (error) {
+    $("#clientList").innerHTML = `<div class="empty-inline">Could not load customers: ${escapeHtml(error.message)}</div>`;
+    $("#clientDetail").innerHTML = '<div class="crm-placeholder">Customer records could not be loaded.</div>';
+    if (showMessage) setToast(error.message, "error");
+  }
+}
+
+async function loadCustomerProfile(customerId) {
+  state.customerProfile = null;
+  renderCustomerDetail();
+  try {
+    state.customerProfile = await apiRequest(
+      state.adminUrl,
+      `/admin/customers/${customerId}`,
+      {},
+      true,
+    );
+    renderCustomerDetail();
+  } catch (error) {
+    $("#clientDetail").innerHTML = `<div class="crm-placeholder">Could not load customer history: ${escapeHtml(error.message)}</div>`;
+  }
+}
+
+async function saveCustomer(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = $('button[type="submit"]', form);
+  submit.disabled = true;
+  const payload = Object.fromEntries(new FormData(form).entries());
+  if (!payload.customer_name) delete payload.customer_name;
+  try {
+    const customer = await apiRequest(
+      state.adminUrl,
+      "/admin/customers",
+      { method: "POST", body: JSON.stringify(payload) },
+      true,
+    );
+    form.reset();
+    await refreshCustomerData();
+    state.selectedClient = customer.id;
+    await loadCustomerProfile(customer.id);
+    renderClients();
+    setToast("Customer saved.");
+  } catch (error) {
+    setToast(error.message, "error");
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+async function saveCustomerPayment(event) {
+  event.preventDefault();
+  const customerId = state.selectedClient;
+  if (!customerId) return;
+  const form = event.currentTarget;
+  const submit = $('button[type="submit"]', form);
+  submit.disabled = true;
+  const payload = Object.fromEntries(new FormData(form).entries());
+  if (!payload.appointment_id) delete payload.appointment_id;
+  if (!payload.note) delete payload.note;
+  try {
+    await apiRequest(
+      state.adminUrl,
+      `/admin/customers/${customerId}/payments`,
+      { method: "POST", body: JSON.stringify(payload) },
+      true,
+    );
+    await refreshCustomerData();
+    setToast("Payment recorded.");
+  } catch (error) {
+    setToast(error.message, "error");
+  } finally {
+    submit.disabled = false;
+  }
 }
 
 function addChatMessage(container, text, direction = "incoming") {
@@ -680,15 +808,9 @@ function initializeEventHandlers() {
 
     const clientButton = event.target.closest("[data-client-id]");
     if (clientButton) {
-      state.selectedClient = clientButton.dataset.clientId;
+      state.selectedClient = Number(clientButton.dataset.clientId);
       renderClients();
-      return;
-    }
-
-    const clientTab = event.target.closest("[data-client-tab]");
-    if (clientTab) {
-      state.clientTab = clientTab.dataset.clientTab;
-      renderClients();
+      loadCustomerProfile(state.selectedClient);
       return;
     }
 
@@ -719,6 +841,7 @@ function initializeEventHandlers() {
     if (action === "close-offer") hideModal("offerModal");
     if (action === "new-offer") openOfferEditor();
     if (action === "refresh") refreshBusinessData(true);
+    if (action === "refresh-customers") refreshCustomerData(true);
     if (action === "clear-simulator") {
       window.clearTimeout(state.chatDebounceTimer);
       window.clearTimeout(state.chatMaxWaitTimer);
@@ -751,6 +874,10 @@ function initializeEventHandlers() {
     refreshBusinessData(true);
   });
   $("#offerForm").addEventListener("submit", saveOffer);
+  $("#customerForm").addEventListener("submit", saveCustomer);
+  document.addEventListener("submit", (event) => {
+    if (event.target.id === "paymentForm") saveCustomerPayment(event);
+  });
   $("#todayForm").addEventListener("submit", saveToday);
   $("#todayClosed").addEventListener("change", (event) => {
     $("#todayOpen").disabled = event.currentTarget.checked;
@@ -830,7 +957,7 @@ async function updateAppointmentStatus(id, status) {
     },
     body: JSON.stringify({ status }),
   });
-  await loadAdminAppointments();
+  await Promise.all([loadAdminAppointments(), refreshCustomerData()]);
 }
 
 window.updateAppointmentStatus = updateAppointmentStatus;

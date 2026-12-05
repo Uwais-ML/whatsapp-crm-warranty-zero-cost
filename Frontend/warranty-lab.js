@@ -126,6 +126,7 @@ function renderSimulationLog() {
             </div>
             <p>${escapeHtml(item.message)}</p>
             <small class="warranty-not-sent">${escapeHtml(item.delivery_status)}</small>
+            <button class="small-action" type="button" data-action="send-warranty-test" data-phone="${escapeHtml(item.phone_number)}" data-date="${escapeHtml(day.date)}">Send this preview via Twilio</button>
           </article>`).join("")
         : '<p class="muted small-text">No warranty reminders are due on this date.</p>';
       return `<section class="warranty-log-day">
@@ -294,6 +295,29 @@ function initializeWarrantyLab() {
     }
     if (action === "simulate-warranty-day") {
       previewWarrantyDay($("#warrantySimulationDate").value);
+    }
+    if (action === "send-warranty-test") {
+      const button = event.target.closest("button[data-phone][data-date]");
+      if (!button) return;
+      const phoneNumber = button.dataset.phone;
+      const simulationDate = button.dataset.date;
+      if (!window.confirm(`Send one real WhatsApp test message to ${phoneNumber}?`)) return;
+      button.disabled = true;
+      adminRequest("/admin/warranties/test-message", {
+        method: "POST",
+        body: JSON.stringify({
+          phone_number: phoneNumber,
+          simulation_date: simulationDate,
+        }),
+      }).then((result) => {
+        button.textContent = "Test submitted to Twilio";
+        const status = button.closest(".warranty-message-preview").querySelector(".warranty-not-sent");
+        status.textContent = `Accepted by Twilio (${result.message_sid}); delivery may take a moment.`;
+        showToast("Twilio accepted the test message. Check WhatsApp for delivery.");
+      }).catch((error) => {
+        button.disabled = false;
+        showToast(error.message, "error");
+      });
     }
     if (action === "advance-warranty-day") {
       const currentDate = $("#warrantySimulationDate").value || state.simulationDate;

@@ -2,13 +2,18 @@ from datetime import date
 from typing import Annotated
 
 import psycopg2
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from Backend.auth import require_admin
 from Backend.customer_utils import normalize_phone_number
-from Backend.warranty_reminders import build_warranty_message
 from Backend.database import get_db_connection
+from Backend.warranty_reminders import (
+    TwilioConfigurationError,
+    TwilioMessageError,
+    build_warranty_message,
+    send_twilio_whatsapp_message,
+)
 from Database.warranty_service import ensure_warranty_table
 
 router = APIRouter(
@@ -61,6 +66,15 @@ class SimulationInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     simulation_date: date
+
+
+class SendWarrantyTestInput(SimulationInput):
+    phone_number: str = Field(min_length=5, max_length=40)
+
+    @field_validator("phone_number")
+    @classmethod
+    def normalize_phone(cls, value: str) -> str:
+        return normalize_phone_number(value)
 
 
 @router.get("")
@@ -219,4 +233,58 @@ def simulate_warranty_day(
         "simulation_date": request.simulation_date.isoformat(),
         "reminder_days": reminder_days,
         "events": events,
+    }
+
+
+@router.post("/test-message")
+def send_warranty_test_message(
+    request: SendWarrantyTestInput,
+    conn: AdminConnection,
+) -> dict[str, str]:
+    ensure_warranty_table(conn)
+    with conn.cursor() as cursor:
+        cursor.execute(
+            "SELECT reminder_days FROM warranty_reminder_settings WHERE id = 1;"
+        )
+        schedule_row = cursor.fetchone()
+        reminder_days = list(schedule_row[0]) if schedule_row else [10, 7, 4, 1]
+        cursor.execute(
+            """
+            SELECT phone_number, customer_name, device_model, warranty_expires_at
+            FROM user_warranties
+            WHERE phone_number = %s AND warranty_expires_at IS NOT NULL;
+            """,
+            (request.phone_number,),
+        )
+        warranty = cursor.fetchone()
+
+    if warranty is None:
+        raise HTTPException(status_code=404, detail="Warranty record not found.")
+
+    phone_number, customer_name, device_model, expires_at = warranty
+    days_remaining = (expires_at - request.simulation_date).days
+    if days_remaining not in reminder_days:
+        raise HTTPException(
+            status_code=409,
+            detail="Choose a simulated date with a due reminder before sending a test.",
+        )
+
+    message = build_warranty_message(
+        customer_name,
+        device_model,
+        days_remaining,
+        expires_at.isoformat(),
+    )
+    try:
+        message_sid = send_twilio_whatsapp_message(phone_number, message)
+    except TwilioConfigurationError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except TwilioMessageError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+
+    return {
+        "status": "accepted",
+        "message_sid": message_sid,
+        "phone_number": phone_number,
+        "simulation_date": request.simulation_date.isoformat(),
     }

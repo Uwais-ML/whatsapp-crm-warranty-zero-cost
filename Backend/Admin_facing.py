@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 from psycopg2.extensions import connection as PgConnection
 
 from Backend.admin_appointments import router as appointments_router
+from Backend.admin_customers import router as customers_router
 from Backend.admin_warranties import router as warranties_router
 from Backend.auth import require_admin
 from Backend.cors import configure_frontend_cors
@@ -16,6 +17,7 @@ from Backend.database import get_db_connection
 app = FastAPI(title="Laptop Repair Admin API")
 configure_frontend_cors(app)
 app.include_router(appointments_router)
+app.include_router(customers_router)
 app.include_router(warranties_router)
 AdminConnection = Annotated[PgConnection, Depends(get_db_connection)]
 Weekday = Literal[

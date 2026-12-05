@@ -74,7 +74,7 @@
     "type": "function",
     "function": {
       "name": "search_knowledge",
-      "description": "Search the shop's repair and service documents for factual answers about repairs, symptoms, parts, location, and services. Use this for shop knowledge questions; do not use it for live offers or hours.",
+      "description": "Search the shop's repair and service documents for factual answers about repairs, symptoms, part compatibility, location, and services. This does not check live stock or inventory. Use it for shop knowledge questions; do not use it for live offers or hours.",
       "parameters": {
         "type": "object",
         "properties": {

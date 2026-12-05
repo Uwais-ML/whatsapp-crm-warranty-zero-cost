@@ -8,13 +8,14 @@ from uuid import UUID
 from weakref import WeakValueDictionary
 
 from fastapi import Depends, FastAPI, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from psycopg2.extensions import connection as PgConnection
 from starlette.responses import StreamingResponse
 
 from Agent.Agent import Agent
 from Backend.chat_sessions import load_conversation, save_conversation
 from Backend.cors import configure_frontend_cors
+from Backend.customer_utils import normalize_phone_number
 from Backend.database import get_db_connection
 from Backend.whatsapp_webhook import router as whatsapp_webhook_router
 
@@ -91,20 +92,47 @@ class AppointmentRequest(BaseModel):
     preferred_date: date
     preferred_time: time
 
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, value: str) -> str:
+        normalize_phone_number(value)
+        return value.strip()
+
 
 @app.post("/appointments", status_code=status.HTTP_201_CREATED)
 def book_appointment(
     request: AppointmentRequest,
     conn: Annotated[PgConnection, Depends(get_db_connection)],
 ) -> dict[str, int | str]:
+    normalized_phone = normalize_phone_number(request.phone)
     with conn:
         with conn.cursor() as cursor:
             cursor.execute(
                 """
+                INSERT INTO customers (phone, normalized_phone, customer_name)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (normalized_phone)
+                DO UPDATE SET
+                    phone = EXCLUDED.phone,
+                    customer_name = COALESCE(
+                        EXCLUDED.customer_name,
+                        customers.customer_name
+                    ),
+                    updated_at = now()
+                RETURNING id;
+                """,
+                (request.phone, normalized_phone, request.customer_name),
+            )
+            customer = cursor.fetchone()
+            if customer is None:
+                raise RuntimeError("The customer record was not saved.")
+
+            cursor.execute(
+                """
                 INSERT INTO appointments
                     (customer_name, phone, laptop_model, issue,
-                     preferred_date, preferred_time)
-                VALUES (%s, %s, %s, %s, %s, %s)
+                     preferred_date, preferred_time, customer_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
                 RETURNING id;
                 """,
                 (
@@ -114,6 +142,7 @@ def book_appointment(
                     request.issue,
                     request.preferred_date,
                     request.preferred_time,
+                    customer[0],
                 ),
             )
             result = cursor.fetchone()
