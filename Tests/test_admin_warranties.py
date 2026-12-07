@@ -33,7 +33,7 @@ class FakeWarrantyAdminCursor:
 
     def execute(self, query, params=None):
         normalized_query = " ".join(query.split()).lower()
-        if normalized_query.startswith("create table"):
+        if normalized_query.startswith("create table") or normalized_query.startswith("alter table"):
             return
         if normalized_query.startswith("insert into warranty_reminder_settings"):
             if params:
@@ -162,7 +162,7 @@ def test_simulation_previews_due_customers_without_sending():
     assert [event["days_remaining"] for event in result["events"]] == [10, 7]
     assert result["events"][0]["message"] == (
         "Hi Asha, your warranty for ThinkPad is due in 10 days "
-        "(expires 2030-01-11). Reply here if you'd like to schedule a checkup or extend it!"
+        "(expires 11/01/2030). Tap Schedule below if you'd like to book a checkup!"
     )
     assert all(
         event["delivery_status"] == "Sandbox preview — not sent"
@@ -199,7 +199,7 @@ def test_twilio_test_message_sends_only_a_due_preview(monkeypatch):
         (
             "14155550101",
             "Hi Asha, your warranty for ThinkPad is due in 10 days "
-            "(expires 2030-01-11). Reply here if you'd like to schedule a checkup or extend it!",
+            "(expires 11/01/2030). Tap Schedule below if you'd like to book a checkup!",
         )
     ]
 

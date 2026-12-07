@@ -1,4 +1,5 @@
 import json
+import os
 import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,14 +34,28 @@ class WhatsAppSandbox:
                     self._respond(400, {"error": "Invalid JSON request"})
                     return
 
-                text = payload.get("text", {})
                 recipient = payload.get("to")
+                msg_type = payload.get("type")
+                body_text: str | None = None
+                if msg_type == "text":
+                    text = payload.get("text", {})
+                    if isinstance(text, dict) and isinstance(text.get("body"), str):
+                        body_text = text["body"]
+                elif msg_type == "interactive":
+                    interactive = payload.get("interactive", {})
+                    body = interactive.get("body", {}) if isinstance(interactive, dict) else {}
+                    if (
+                        isinstance(interactive, dict)
+                        and interactive.get("type") == "button"
+                        and isinstance(body, dict)
+                        and isinstance(body.get("text"), str)
+                    ):
+                        body_text = body["text"]
+
                 if (
                     payload.get("messaging_product") != "whatsapp"
-                    or payload.get("type") != "text"
                     or not isinstance(recipient, str)
-                    or not isinstance(text, dict)
-                    or not isinstance(text.get("body"), str)
+                    or body_text is None
                 ):
                     self._respond(400, {"error": "Unsupported WhatsApp message"})
                     return
@@ -52,7 +67,7 @@ class WhatsAppSandbox:
                         "id": message_id,
                         "phone_number_id": phone_number_id,
                         "to": recipient,
-                        "text": text["body"],
+                        "text": body_text,
                     }
                 )
                 self._respond(
@@ -85,10 +100,20 @@ class WhatsAppSandbox:
         return f"http://{host}:{port}/v20.0"
 
     def __enter__(self) -> "WhatsAppSandbox":
+        self._prev_no_proxy = os.environ.get("NO_PROXY")
+        existing = [p.strip() for p in (self._prev_no_proxy or "").split(",") if p.strip()]
+        for host in ("127.0.0.1", "localhost"):
+            if host not in existing:
+                existing.append(host)
+        os.environ["NO_PROXY"] = ",".join(existing)
         self._thread.start()
         return self
 
     def __exit__(self, *_args: object) -> None:
+        if self._prev_no_proxy is None:
+            os.environ.pop("NO_PROXY", None)
+        else:
+            os.environ["NO_PROXY"] = self._prev_no_proxy
         self._server.shutdown()
         self._server.server_close()
         self._thread.join(timeout=5)
