@@ -7,6 +7,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from Backend.templates_service import render_template
 from Database.warranty_service import (
     DEFAULT_WARRANTY_REMINDER_MILESTONES,
     get_due_warranty_reminders,
@@ -31,11 +32,31 @@ def build_warranty_message(
     days_remaining: int,
     warranty_expires_at: str,
 ) -> str:
-    day_label = "day" if days_remaining == 1 else "days"
-    return (
-        f"Hi {customer_name}, your warranty for {device_model} "
-        f"is due in {days_remaining} {day_label} (expires {warranty_expires_at}). "
-        "Reply here if you'd like to schedule a checkup or extend it!"
+    text, _ = build_warranty_message_with_buttons(
+        customer_name,
+        device_model,
+        days_remaining,
+        warranty_expires_at,
+    )
+    return text
+
+
+def build_warranty_message_with_buttons(
+    customer_name: str,
+    device_model: str,
+    days_remaining: int,
+    warranty_expires_at: str,
+) -> tuple[str, list[dict[str, str]]]:
+    """Render the live warranty reminder (or day-0 expired) template and its buttons."""
+    template_key = "warranty_expired" if days_remaining == 0 else "warranty_reminder"
+    return render_template(
+        template_key,
+        {
+            "customer_name": customer_name,
+            "device_model": device_model,
+            "days_remaining": days_remaining,
+            "expiry": warranty_expires_at,
+        },
     )
 
 
@@ -138,6 +159,7 @@ def send_whatsapp_message(
     *,
     provider: str | None = None,
     use_content_template: bool = True,
+    buttons: list[dict[str, str]] | None = None,
 ) -> bool:
     """Send WhatsApp through the configured provider, or log in dry-run mode."""
     selected_provider = (
@@ -160,22 +182,52 @@ def send_whatsapp_message(
     phone_id = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
 
     if not token or not phone_id:
-        logger.info("[DRY-RUN WhatsApp -> %s]: %s", phone_number, text)
-        print(f"[DRY-RUN WhatsApp -> {phone_number}]: {text}")
+        btn_suffix = (
+            f" [Buttons: {', '.join(btn.get('title', '') for btn in buttons)}]"
+            if buttons
+            else ""
+        )
+        logger.info("[DRY-RUN WhatsApp -> %s]: %s%s", phone_number, text, btn_suffix)
+        print(f"[DRY-RUN WhatsApp -> {phone_number}]: {text}{btn_suffix}")
         return False
 
     api_base_url = os.getenv(
         "WHATSAPP_GRAPH_API_BASE_URL", "https://graph.facebook.com/v20.0"
     ).rstrip("/")
     url = f"{api_base_url}/{phone_id}/messages"
-    payload = json.dumps(
-        {
+    valid_buttons = [
+        btn for btn in (buttons or []) if isinstance(btn, dict) and btn.get("id") and btn.get("title")
+    ][:3]
+    if valid_buttons:
+        body_dict: dict[str, object] = {
+            "messaging_product": "whatsapp",
+            "to": phone_number,
+            "type": "interactive",
+            "interactive": {
+                "type": "button",
+                "body": {"text": text},
+                "action": {
+                    "buttons": [
+                        {
+                            "type": "reply",
+                            "reply": {
+                                "id": str(btn["id"])[:256],
+                                "title": str(btn["title"])[:20],
+                            },
+                        }
+                        for btn in valid_buttons
+                    ]
+                },
+            },
+        }
+    else:
+        body_dict = {
             "messaging_product": "whatsapp",
             "to": phone_number,
             "type": "text",
             "text": {"body": text},
         }
-    ).encode("utf-8")
+    payload = json.dumps(body_dict).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=payload,
@@ -195,7 +247,7 @@ def run_warranty_reminder_check() -> int:
     sent_count = 0
     for user in due_users:
         days = user["days_remaining"]
-        msg = build_warranty_message(
+        msg, buttons = build_warranty_message_with_buttons(
             user["customer_name"],
             user["device_model"],
             days,
@@ -207,9 +259,10 @@ def run_warranty_reminder_check() -> int:
                 user["phone_number"],
                 msg,
                 provider=warranty_provider,
+                buttons=buttons,
             )
             if warranty_provider
-            else send_whatsapp_message(user["phone_number"], msg)
+            else send_whatsapp_message(user["phone_number"], msg, buttons=buttons)
         )
         if sent:
             mark_reminder_sent(user["phone_number"], days)

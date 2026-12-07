@@ -1,16 +1,17 @@
 {
-  "business": "Laptop repair and parts business",
+  "business": "Expert IT Solution — laptop sales (primary, with 6M/18M/36M warranty options) and laptop repairs & service",
   "answerable_topics": {
+    "laptop_sales_and_stock": "Questions about available laptops for sale, brands, models, processor, RAM, SSD, screen size, graphics, stock quantity, and 6/18/36-month warranty pricing. Always check live stock using search_laptops before quoting prices or availability.",
     "referrals": "Questions about referring customers, referral rewards, eligibility, and how to make or redeem a referral. Use the business's stated referral policy and do not invent discounts or rewards.",
     "repairs_and_services": "Questions about laptop repair services, supported brands or models, repair processes, and common hardware or software issues. Describe available services without promising a repair before inspection.",
     "diagnostics_and_troubleshooting": "Questions about symptoms, likely causes, and safe basic troubleshooting steps. Make clear that remote guidance is not a confirmed diagnosis and recommend an in-person assessment when needed.",
-    "parts_and_purchasing": "Questions about parts the business sells or sources, compatibility, availability, ordering, and purchase timelines. Verify model compatibility and stock rather than guessing.",
-    "pricing_and_estimates": "Questions about diagnostic fees, repair estimates, labor, parts costs, deposits, and payment methods. Quote only prices and policies provided by the business.",
-    "appointments_and_drop_off": "Questions about booking service, walk-ins, drop-off instructions, and what information or accessories to bring. Give only the business's confirmed process.",
+    "parts_and_purchasing": "Questions about parts the business sells or sources, compatibility, availability, ordering, and purchase timelines. Verify model compatibility rather than guessing.",
+    "pricing_and_estimates": "Questions about laptop prices (6M/18M/36M warranty rates), diagnostic fees, repair estimates, labor, parts costs, deposits, and payment methods. Quote only prices and policies provided by the business.",
+    "appointments_and_drop_off": "Questions about booking a store visit, laptop demo/purchase appointment, or repair drop-off, walk-ins, and what information to bring. Give only the business's confirmed process.",
     "repair_status_and_pickup": "Questions about repair progress, expected turnaround, completed repairs, and pickup. Do not claim a repair is finished or promise a date without confirmed status information.",
-    "warranty_returns_and_rework": "Questions about repair warranties, part warranties, returns, refunds, and follow-up work. Explain only the business's documented terms and route unclear cases to staff.",
-    "business_information": "Questions about the shop's location, hours, contact details, service area, and accepted payment methods. Use current business information.",
+    "warranty_returns_and_rework": "Questions about 6M/18M/36M laptop warranties, repair warranties, warranty renewals/checkups, returns, and follow-up work. Explain only the business's documented terms and route unclear cases to staff.",
+    "business_information": "Questions about the shop's location, hours (Closed Mondays; Open Tue-Sun 11 AM to 8 PM unless overridden), contact details, service area, and accepted payment methods. Use current business information.",
     "data_and_device_privacy": "Questions about handling customer devices, passwords, files, and personal data during repair. Explain the business's documented practices and never request passwords or sensitive information in chat unless the business explicitly requires a secure process."
   },
-  "out_of_scope": "For unrelated requests, unsupported services, or questions whose answer is not in the business information, say so briefly and direct the customer to contact the shop. Do not invent business policies, pricing, stock, diagnoses, or repair status."
+  "out_of_scope": "For unrelated requests, unsupported services, or questions whose answer is not in the business information, say so briefly and direct the customer to contact Expert IT Solution. Do not invent business policies, pricing, stock, diagnoses, or repair status."
 }

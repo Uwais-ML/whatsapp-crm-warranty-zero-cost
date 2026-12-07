@@ -272,12 +272,21 @@ def _extract_text_messages(payload: dict[str, Any]) -> list[tuple[str, str, str]
             if not isinstance(incoming_messages, list):
                 continue
             for message in incoming_messages:
-                if not isinstance(message, dict) or message.get("type") != "text":
+                if not isinstance(message, dict):
                     continue
                 message_id = message.get("id")
                 sender = message.get("from")
-                text = message.get("text", {})
-                body = text.get("body") if isinstance(text, dict) else None
+                msg_type = message.get("type")
+                body = None
+                if msg_type == "text":
+                    text = message.get("text", {})
+                    body = text.get("body") if isinstance(text, dict) else None
+                elif msg_type == "interactive":
+                    interactive = message.get("interactive", {})
+                    if isinstance(interactive, dict) and interactive.get("type") == "button_reply":
+                        btn_reply = interactive.get("button_reply", {})
+                        if isinstance(btn_reply, dict):
+                            body = btn_reply.get("id") or btn_reply.get("title")
                 if (
                     isinstance(message_id, str)
                     and message_id
@@ -371,17 +380,26 @@ async def _process_message(
         state = await asyncio.to_thread(load_conversation, conversation_id)
         agent = Agent(conversation_state=state)
         answer_parts: list[str] = []
+        reply_buttons: list[dict[str, str]] = []
         async for event in agent.stream_response(text):
             if event.get("type") == "reset":
                 answer_parts.clear()
             elif event.get("type") == "delta" and isinstance(event.get("text"), str):
                 answer_parts.append(event["text"])
+            elif event.get("type") == "buttons" and isinstance(event.get("buttons"), list):
+                reply_buttons = event["buttons"]
         answer = "".join(answer_parts).strip()
         if not answer:
             raise RuntimeError("The assistant returned an empty WhatsApp response.")
 
         if send_reply:
-            sent = await asyncio.to_thread(send_whatsapp_message, sender, answer)
+            sent = (
+                await asyncio.to_thread(
+                    send_whatsapp_message, sender, answer, buttons=reply_buttons
+                )
+                if reply_buttons
+                else await asyncio.to_thread(send_whatsapp_message, sender, answer)
+            )
             if not sent:
                 raise RuntimeError("Meta did not accept the WhatsApp reply.")
         await asyncio.to_thread(save_conversation, conversation_id, agent.export_state())

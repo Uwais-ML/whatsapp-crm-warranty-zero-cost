@@ -118,16 +118,25 @@ function renderSimulationLog() {
     .sort((left, right) => left.date.localeCompare(right.date))
     .map((day) => {
       const eventContent = day.events.length
-        ? day.events.map((item) => `
+        ? day.events.map((item) => {
+          const badge = item.days_remaining === 0
+            ? "Expires today (0d)"
+            : `${item.days_remaining}d before expiry`;
+          const btns = Array.isArray(item.buttons) && item.buttons.length
+            ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">${item.buttons.map((b) => `<span class="status-tag neutral-tag">${escapeHtml(b.title)}</span>`).join("")}</div>`
+            : "";
+          return `
           <article class="warranty-message-preview">
             <div class="warranty-message-heading">
               <span><strong>${escapeHtml(item.customer_name)}</strong><small>${escapeHtml(item.phone_number)} · ${escapeHtml(item.device_model)}</small></span>
-              <span class="status-tag demo-tag">${item.days_remaining}d before expiry</span>
+              <span class="status-tag demo-tag">${escapeHtml(badge)}</span>
             </div>
             <p>${escapeHtml(item.message)}</p>
+            ${btns}
             <small class="warranty-not-sent">${escapeHtml(item.delivery_status)}</small>
             <button class="small-action" type="button" data-action="send-warranty-test" data-phone="${escapeHtml(item.phone_number)}" data-date="${escapeHtml(day.date)}">Send this preview via Twilio</button>
-          </article>`).join("")
+          </article>`;
+        }).join("")
         : '<p class="muted small-text">No warranty reminders are due on this date.</p>';
       return `<section class="warranty-log-day">
         <div class="warranty-log-date"><strong>${escapeHtml(day.date)}</strong><span>${day.events.length} preview${day.events.length === 1 ? "" : "s"}</span></div>
@@ -153,12 +162,17 @@ async function loadWarrantyPortal(showMessage = false) {
     return;
   }
   try {
-    const [warranties, schedule] = await Promise.all([
+    const [warranties, schedule, simDateResp] = await Promise.all([
       adminRequest("/admin/warranties"),
       adminRequest("/admin/warranties/schedule"),
+      adminRequest("/admin/warranties/simulated-date"),
     ]);
     state.warranties = warranties;
     state.reminderDays = schedule.reminder_days;
+    if (simDateResp?.simulation_date) {
+      state.simulationDate = simDateResp.simulation_date;
+      localStorage.setItem("repairWarrantySimulationDate", state.simulationDate);
+    }
     renderWarrantyPortal();
     $("#warrantySimulationStatus").textContent =
       `Ready to preview. Schedule: ${state.reminderDays.join(", ")} days before expiry.`;
@@ -251,20 +265,33 @@ async function previewWarrantyDay(simulationDate) {
     return;
   }
   try {
-    const result = await adminRequest("/admin/warranties/simulate-day", {
-      method: "POST",
-      body: JSON.stringify({ simulation_date: simulationDate }),
-    });
+    const [result, delivery] = await Promise.all([
+      adminRequest("/admin/warranties/simulate-day", {
+        method: "POST",
+        body: JSON.stringify({ simulation_date: simulationDate }),
+      }),
+      adminRequest("/admin/warranties/simulated-date", {
+        method: "PUT",
+        body: JSON.stringify({ simulation_date: simulationDate }),
+      }),
+    ]);
     state.simulationDate = result.simulation_date;
     localStorage.setItem("repairWarrantySimulationDate", result.simulation_date);
     const previous = state.simulationLog.findIndex((day) => day.date === result.simulation_date);
-    const day = { date: result.simulation_date, events: result.events };
+    const day = {
+      date: result.simulation_date,
+      events: result.events.map((item) => ({
+        ...item,
+        delivery_status: "Delivered to Bot Simulator inbox",
+      })),
+    };
     if (previous >= 0) state.simulationLog[previous] = day;
     else state.simulationLog.push(day);
     renderWarrantyPortal();
+    const inboxCount = delivery?.delivered_to_inboxes ?? 0;
     $("#warrantySimulationStatus").textContent = result.events.length
-      ? `${result.events.length} reminder preview${result.events.length === 1 ? "" : "s"} for ${result.simulation_date}. Nothing was sent.`
-      : `No reminder milestones on ${result.simulation_date}. Nothing was sent.`;
+      ? `System date set to ${result.simulation_date}. ${result.events.length} due reminder(s) (${inboxCount} newly delivered to Bot Simulator inboxes).`
+      : `System date set to ${result.simulation_date}. No warranty reminders due on this date.`;
   } catch (error) {
     showToast(error.message, "error");
   }

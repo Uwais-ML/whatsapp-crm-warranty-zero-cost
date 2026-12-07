@@ -1,0 +1,46 @@
+{
+  "warranty_reminder": {
+    "template_key": "warranty_reminder",
+    "name": "Warranty Reminder",
+    "category": "system",
+    "description": "Sent automatically on configured reminder days before warranty expiry.",
+    "body": "Hi {customer_name}, your warranty for {device_model} is due in {days_remaining} {day_label} (expires {expiry}). Tap Schedule below if you'd like to book a checkup!",
+    "buttons": [{"id": "schedule_checkup", "title": "📅 Schedule"}],
+    "placeholders": ["customer_name", "device_model", "days_remaining", "day_label", "expiry"],
+    "is_system": true
+  },
+  "first_message": {
+    "template_key": "first_message",
+    "name": "Hi / Hello / First Message",
+    "category": "system",
+    "description": "Welcome menu sent on first visit or when a customer says Hi or Hello.",
+    "body": "Welcome to Expert IT Solution! 💻\nHow can we help you today? Tap an option below or type your question:",
+    "buttons": [
+      {"id": "buy_laptop", "title": "💻 Buy a Laptop"},
+      {"id": "repair_service", "title": "🛠️ Repair / Service"},
+      {"id": "inquire", "title": "💬 Inquire"}
+    ],
+    "placeholders": ["customer_name"],
+    "is_system": true
+  },
+  "warranty_expired": {
+    "template_key": "warranty_expired",
+    "name": "Warranty Expired",
+    "category": "system",
+    "description": "Sent automatically on the day a customer's warranty expires (0 days left).",
+    "body": "Hi {customer_name}, your warranty for {device_model} expires today ({expiry}). Tap Schedule below if you'd like to book a checkup or service!",
+    "buttons": [{"id": "schedule_checkup", "title": "📅 Schedule"}],
+    "placeholders": ["customer_name", "device_model", "expiry"],
+    "is_system": true
+  },
+  "schedule_checkup": {
+    "template_key": "schedule_checkup",
+    "name": "Schedule Warranty Checkup",
+    "category": "system",
+    "description": "Reply sent when a customer clicks Schedule or asks to schedule a warranty checkup.",
+    "body": "Sure, let's set up an appointment for a checkup. Please reply with the issue you're facing and your preferred date and time before {expiry}.",
+    "buttons": [],
+    "placeholders": ["customer_name", "device_model", "expiry"],
+    "is_system": true
+  }
+}

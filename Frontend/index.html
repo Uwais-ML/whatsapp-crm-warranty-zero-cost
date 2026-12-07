@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f3f6fb" />
-    <title>Pranav Repair Centre | Service Desk</title>
+    <title>Expert IT Solution | Sales &amp; Service Desk</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -19,15 +19,15 @@
   <body>
     <div class="app-shell">
       <aside class="sidebar">
-        <a class="brand" href="#" data-page="overview" aria-label="Pranav Repair Centre home">
+        <a class="brand" href="#" data-page="overview" aria-label="Expert IT Solution home">
           <span class="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none">
               <path d="M4 16.5h16M6 16.5V6.8A1.8 1.8 0 0 1 7.8 5h8.4A1.8 1.8 0 0 1 18 6.8v9.7M3 19h18" />
             </svg>
           </span>
           <span class="brand-copy">
-            <strong>Pranav Repair</strong>
-            <small>Service desk</small>
+            <strong>Expert IT Solution</strong>
+            <small>Laptop sales &amp; repairs</small>
           </span>
         </a>
 
@@ -35,6 +35,10 @@
         <nav class="side-nav" aria-label="Main navigation">
           <button class="nav-item active" data-page="overview">
             <span class="nav-icon">⌂</span><span>Overview</span>
+          </button>
+          <button class="nav-item" data-page="catalog">
+            <span class="nav-icon">◫</span><span>Live stock &amp; catalog</span>
+            <span class="nav-count" id="navCatalogCount">—</span>
           </button>
           <button class="nav-item" data-page="business">
             <span class="nav-icon">▦</span><span>Business manager</span>
@@ -60,7 +64,6 @@
           </button>
           <button class="nav-item" data-page="broadcasts">
             <span class="nav-icon">◢</span><span>Broadcasts</span>
-            <span class="nav-badge soon-badge">SOON</span>
           </button>
         </nav>
 
@@ -74,8 +77,8 @@
             <button class="text-button" data-action="settings">Configure connection <span>→</span></button>
           </div>
           <div class="profile-row">
-            <span class="avatar avatar-owner">P</span>
-            <span class="profile-copy"><strong>Repair desk</strong><small>Administrator</small></span>
+            <span class="avatar avatar-owner">E</span>
+            <span class="profile-copy"><strong>Expert IT desk</strong><small>Administrator</small></span>
             <button class="icon-button subtle" data-action="settings" aria-label="Open settings">···</button>
           </div>
         </div>
@@ -84,8 +87,8 @@
       <div class="main-column">
         <header class="topbar">
           <div class="mobile-brand">
-            <span class="brand-mark small-mark" aria-hidden="true">P</span>
-            <strong>Pranav Repair</strong>
+            <span class="brand-mark small-mark" aria-hidden="true">E</span>
+            <strong>Expert IT Solution</strong>
           </div>
           <div class="breadcrumbs"><span>Workspace</span><span class="crumb-slash">/</span><strong id="pageCrumb">Overview</strong></div>
           <div class="topbar-actions">
@@ -99,9 +102,9 @@
           <section class="page active" data-view="overview">
             <div class="page-heading heading-with-action">
               <div>
-                <p class="eyebrow" id="dayLabel">SERVICE DESK</p>
-                <h1 id="greeting">Hello, Pranav <span class="wave">✦</span></h1>
-                <p class="page-subtitle">A clear view of your shop, offers, and customer touchpoints.</p>
+                <p class="eyebrow" id="dayLabel">EXPERT IT SOLUTION</p>
+                <h1 id="greeting">Welcome back <span class="wave">✦</span></h1>
+                <p class="page-subtitle">Live laptop sales catalog, warranty checkups, repairs, and customer touchpoints.</p>
               </div>
               <button class="button button-primary" data-page="appointments"><span>＋</span> New appointment request</button>
             </div>
@@ -167,7 +170,7 @@
                 </div>
                 <div class="notice-card">
                   <span class="notice-icon">i</span>
-                  <p><strong>Some modules are previews.</strong> Broadcasts and WhatsApp messaging are not connected to the backend yet.</p>
+                  <p><strong>Owner chat is a preview.</strong> Use Business Manager, Broadcasts, and Warranty Lab for live updates.</p>
                 </div>
               </article>
             </div>
@@ -178,6 +181,36 @@
                 <button class="text-button" data-page="business">Edit schedule <span>→</span></button>
               </div>
               <div class="week-strip" id="weekStrip"><div class="empty-inline">Loading weekly schedule…</div></div>
+            </article>
+          </section>
+
+          <section class="page" data-view="catalog">
+            <div class="page-heading heading-with-action">
+              <div><p class="eyebrow">LIVE STOCK &amp; PRICING</p><h1>Laptop catalog <span class="count-chip" id="catalogPageCount">0</span></h1><p class="page-subtitle">Live stock with 6-month, 18-month, and 36-month warranty pricing quoted by your bot.</p></div>
+              <button class="button button-secondary" data-action="refresh-catalog" type="button">↻ Refresh stock</button>
+            </div>
+            <article class="panel">
+              <div class="form-grid" style="margin-bottom: 14px;">
+                <label class="field"><span>Search specs</span><input id="catalogSearch" type="search" placeholder="Search brand, model, i5, 16GB, Touch…" /></label>
+                <label class="field"><span>Budget (6M Rate)</span>
+                  <select id="catalogBudgetFilter">
+                    <option value="all">All budgets</option>
+                    <option value="13-20">₹13,000 – ₹20,000</option>
+                    <option value="20-30">₹20,001 – ₹30,000</option>
+                    <option value="30-40">₹30,001 – ₹40,000</option>
+                    <option value="40+">Above ₹40,000</option>
+                  </select>
+                </label>
+                <label class="field"><span>Brand</span>
+                  <select id="catalogBrandFilter"><option value="all">All brands</option></select>
+                </label>
+              </div>
+              <div class="warranty-table-wrap">
+                <table class="warranty-table">
+                  <thead><tr><th>Brand</th><th>Model</th><th>Processor</th><th>RAM / SSD</th><th>Screen</th><th>Qty</th><th>6M</th><th>18M</th><th>36M</th></tr></thead>
+                  <tbody id="catalogTableBody"><tr><td colspan="9" class="empty-inline">Loading laptop catalog…</td></tr></tbody>
+                </table>
+              </div>
             </article>
           </section>
 
@@ -396,52 +429,192 @@
           </section>
 
           <section class="page" data-view="simulator">
-            <div class="page-heading">
-              <div><p class="eyebrow">CUSTOMER BOT · AI ASSISTANT</p><h1>Test your customer bot</h1><p class="page-subtitle">Ask about repairs, services, offers, or hours. Responses stream from the Agent and use shop knowledge.</p></div>
-              <span class="status-tag neutral-tag">AI assistant · streamed responses</span>
+            <div class="page-heading heading-with-action">
+              <div><p class="eyebrow">CUSTOMER BOT · AI ASSISTANT</p><h1>Test your customer bot</h1><p class="page-subtitle">Switch customer profiles to inspect warranty inbox updates, ask about laptop stock &amp; warranty pricing, or book repairs.</p></div>
+              <span class="status-tag neutral-tag" id="simulatorDateBadge">Bot date: Today</span>
             </div>
             <div class="simulator-layout panel">
               <aside class="simulator-aside">
-                <div class="simulator-brand"><span class="avatar avatar-bot">P</span><div><strong>Pranav Repair Bot</strong><small><span class="tiny-dot green-dot"></span> Agent connected</small></div></div>
+                <div class="simulator-brand"><span class="avatar avatar-bot">E</span><div><strong>Expert IT Solution Bot</strong><small><span class="tiny-dot green-dot"></span> Agent connected</small></div></div>
+                <label class="field">
+                  <span>Active customer profile</span>
+                  <select id="simulatorCustomerSelect">
+                    <option value="">Guest (General chat)</option>
+                  </select>
+                </label>
+                <p class="muted small-text" id="simulatorProfileMeta">Browsing as guest. Select a customer to view their inbox &amp; warranty alerts.</p>
                 <p class="eyebrow">TRY A CUSTOMER QUESTION</p>
-                <button class="prompt-chip" data-prompt="What offers do you have right now?">What offers are available?</button>
-                <button class="prompt-chip" data-prompt="What time do you open today?">What are your hours?</button>
-                <button class="prompt-chip" data-prompt="I need to book a repair appointment">I need a repair appointment</button>
+                <button class="prompt-chip" data-prompt="Show me Core i5 16GB laptops under ₹30,000">i5 16GB under ₹30k</button>
+                <button class="prompt-chip" data-prompt="What laptops do you have between ₹13,000 and ₹20,000?">Laptops ₹13k–₹20k</button>
+                <button class="prompt-chip" data-prompt="What are your shop timings?">What are your hours?</button>
+                <button class="prompt-chip" data-prompt="I want to book an appointment to inspect or repair a laptop">Book an appointment</button>
                 <button class="button button-secondary button-full" data-action="clear-simulator">Clear conversation</button>
-                <div class="simulator-disclaimer">The Agent collects appointment details and submits only after you confirm the summary.</div>
+                <div class="simulator-disclaimer">Advancing the date in Warranty Lab automatically delivers due warranty alerts to matching customer profiles here.</div>
               </aside>
               <section class="simulator-chat">
                 <div class="simulator-messages demo-wallpaper" id="simulatorMessages" aria-live="polite">
                   <div class="date-divider"><span>Today</span></div>
-                  <div class="message-bubble incoming">Hello! I can help with repairs, services, parts, offers, shop hours, and appointment requests. What would you like to know?<time>Now</time></div>
                 </div>
-                <form class="chat-compose" id="simulatorForm"><input name="message" autocomplete="off" placeholder="Ask about repairs, offers, hours, or booking…" aria-label="Message customer bot" /><button class="send-button" type="submit" aria-label="Send message">↑</button></form>
+                <form class="chat-compose" id="simulatorForm"><input name="message" autocomplete="off" placeholder="Ask about laptops, warranty prices, hours, or reply to an alert…" aria-label="Message customer bot" /><button class="send-button" type="submit" aria-label="Send message">↑</button></form>
               </section>
             </div>
           </section>
 
           <section class="page" data-view="broadcasts">
-            <div class="page-heading">
-              <div><p class="eyebrow">CUSTOMER ANNOUNCEMENTS</p><h1>Broadcasts &amp; templates <span class="status-tag soon-tag">Coming soon</span></h1><p class="page-subtitle">The WhatsApp Cloud API and approved templates are not connected yet.</p></div>
+            <div class="page-heading heading-with-action">
+              <div>
+                <p class="eyebrow">CUSTOMER ANNOUNCEMENTS &amp; BOT REPLIES</p>
+                <h1>Broadcasts &amp; templates <span class="status-tag neutral-tag">Live</span></h1>
+                <p class="page-subtitle">Edit live bot templates, configure interactive buttons, and broadcast to CRM or warranty customers.</p>
+              </div>
+              <button class="button button-secondary" data-action="refresh-broadcasts" type="button">↻ Refresh templates</button>
             </div>
-            <div class="broadcast-grid">
-              <article class="panel broadcast-main">
-                <div class="broadcast-empty-icon">◢</div><p class="eyebrow">META CLOUD API</p><h2>Connect before sending</h2>
-                <p class="muted">This section is a visual placeholder. No customer list, template approval, delivery status, or message sending is wired to the current backend.</p>
-                <button class="button button-secondary" disabled>Broadcast setup unavailable</button>
-              </article>
-              <article class="panel template-panel">
-                <div class="panel-heading"><div><p class="eyebrow">TEMPLATE PREVIEW</p><h2>Example message</h2></div><span class="status-tag soon-tag">Not approved</span></div>
-                <div class="template-preview">
-                  <div class="template-top"><span>Pranav Repair Centre</span><small>WhatsApp preview</small></div>
-                  <div class="template-message">Hello {{1}}, your laptop service update is ready. Reply here if you have any questions.<small>Example only · not sent</small></div>
+
+            <div class="templates-workbench">
+              <article class="panel template-list-panel">
+                <div class="panel-heading compact-heading">
+                  <div>
+                    <p class="eyebrow">SAVED TEMPLATES</p>
+                    <h2>Bot &amp; broadcast</h2>
+                  </div>
+                  <button class="small-action" type="button" data-action="new-template">＋ New</button>
                 </div>
-                <p class="muted small-text">Template content is sample data and has not been submitted to Meta.</p>
+                <div id="templateList" class="template-list">
+                  <div class="empty-inline">Add the Admin API token in Settings to manage templates.</div>
+                </div>
+              </article>
+
+              <article class="panel template-editor-panel">
+                <div class="panel-heading">
+                  <div>
+                    <p class="eyebrow" id="templateEditorEyebrow">TEMPLATE EDITOR</p>
+                    <h2 id="templateEditorHeading">Select a template</h2>
+                  </div>
+                  <div class="template-header-actions">
+                    <button class="button button-ghost button-small hidden" id="resetTemplateBtn" type="button">Reset default</button>
+                    <button class="button button-ghost button-small hidden" id="deleteTemplateBtn" type="button">Delete</button>
+                  </div>
+                </div>
+
+                <form id="templateEditorForm" class="settings-form">
+                  <input type="hidden" id="templateKeyInput" name="template_key" />
+                  <div class="form-grid">
+                    <label class="field">
+                      <span>Template name</span>
+                      <input id="templateNameInput" name="name" type="text" maxlength="120" required placeholder="e.g. Diwali Offer" />
+                    </label>
+                    <label class="field">
+                      <span>Description</span>
+                      <input id="templateDescInput" name="description" type="text" maxlength="400" placeholder="When this template is used" />
+                    </label>
+                  </div>
+
+                  <label class="field">
+                    <span>Message text</span>
+                    <textarea id="templateBodyInput" name="body" rows="4" maxlength="2000" required placeholder="Write the WhatsApp message…"></textarea>
+                  </label>
+
+                  <div class="placeholder-bar" id="templatePlaceholderBar">
+                    <span class="muted small-text">Insert variable:</span>
+                    <button class="placeholder-chip" type="button" data-insert-var="{customer_name}">{customer_name}</button>
+                    <button class="placeholder-chip" type="button" data-insert-var="{device_model}">{device_model}</button>
+                    <button class="placeholder-chip" type="button" data-insert-var="{days_remaining}">{days_remaining}</button>
+                    <button class="placeholder-chip" type="button" data-insert-var="{expiry}">{expiry}</button>
+                  </div>
+
+                  <div class="buttons-editor-wrap">
+                    <div class="buttons-editor-head">
+                      <span class="small-text"><strong>Interactive buttons</strong> <span class="muted">(optional, up to 3)</span></span>
+                      <button class="small-action" type="button" id="addTemplateButtonBtn">＋ Add button</button>
+                    </div>
+                    <div id="templateButtonsEditor" class="template-buttons-editor"></div>
+                  </div>
+
+                  <div class="template-preview">
+                    <div class="template-top"><span>Expert IT Solution</span><small>Live WhatsApp preview</small></div>
+                    <div class="template-message" id="templateLivePreview">Select or create a template to preview it here.</div>
+                  </div>
+
+                  <div class="form-footer">
+                    <span class="muted small-text" id="templateSaveHint">Saved changes apply immediately to the bot, Warranty Lab, and broadcasts.</span>
+                    <button class="button button-primary" type="submit" id="saveTemplateBtn">Save template</button>
+                  </div>
+                </form>
+              </article>
+            </div>
+
+            <div class="broadcast-grid broadcast-live-grid">
+              <article class="panel broadcast-composer-panel">
+                <div class="panel-heading">
+                  <div>
+                    <p class="eyebrow">SEND BROADCAST</p>
+                    <h2>Target audience &amp; delivery</h2>
+                  </div>
+                  <span class="count-chip" id="broadcastMatchedCount">0 recipients</span>
+                </div>
+
+                <form id="broadcastSendForm" class="settings-form">
+                  <div class="form-grid">
+                    <label class="field">
+                      <span>Template</span>
+                      <select id="broadcastTemplateSelect" required></select>
+                    </label>
+                    <label class="field">
+                      <span>Audience segment</span>
+                      <select id="broadcastSegmentSelect">
+                        <option value="all">All CRM &amp; Warranty customers</option>
+                        <option value="expiring_soon">Warranty expiring soon (1–10d)</option>
+                        <option value="expired">Warranty expired (≤ 0d)</option>
+                        <option value="custom">Select recipients manually</option>
+                      </select>
+                    </label>
+                    <label class="field field-wide">
+                      <span>Delivery channel</span>
+                      <select id="broadcastChannelSelect">
+                        <option value="simulator">Bot Simulator inboxes (safe sandbox test)</option>
+                        <option value="whatsapp">WhatsApp (Meta / Twilio)</option>
+                        <option value="both">Both Bot Simulator &amp; WhatsApp</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <label class="field">
+                    <span>Message text for this broadcast</span>
+                    <textarea id="broadcastCustomBody" rows="3" maxlength="2000" placeholder="Message body…"></textarea>
+                  </label>
+
+                  <div class="audience-picker-wrap">
+                    <div class="audience-picker-head">
+                      <span class="small-text"><strong>Matched recipients</strong></span>
+                      <input id="broadcastAudienceSearch" type="search" placeholder="Filter by name, phone, or laptop…" />
+                    </div>
+                    <div id="broadcastAudienceList" class="audience-checklist">
+                      <div class="empty-inline">Connect Admin API to load customers.</div>
+                    </div>
+                  </div>
+
+                  <div class="form-footer">
+                    <span class="muted small-text" id="broadcastStatusHint">Variables are filled per customer automatically.</span>
+                    <button class="button button-primary" type="submit" id="sendBroadcastBtn">Send broadcast</button>
+                  </div>
+                </form>
+              </article>
+
+              <article class="panel broadcast-history-panel">
+                <div class="panel-heading">
+                  <div>
+                    <p class="eyebrow">DELIVERY LOG</p>
+                    <h2>Recent broadcasts</h2>
+                  </div>
+                </div>
+                <div id="broadcastHistoryList" class="broadcast-history-list">
+                  <div class="empty-state">No broadcasts sent yet.</div>
+                </div>
               </article>
             </div>
           </section>
         </main>
-        <footer class="footer"><span>Pranav Repair Centre · Service desk</span><span>Live modules use your configured APIs · demo modules are labeled</span></footer>
+        <footer class="footer"><span>Expert IT Solution · Sales &amp; Service desk</span><span>Live modules use your configured APIs · demo modules are labeled</span></footer>
       </div>
     </div>
 

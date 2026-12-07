@@ -25,11 +25,11 @@
           },
           "preferred_date": {
             "type": "string",
-            "description": "Preferred appointment date in YYYY-MM-DD format."
+            "description": "Preferred appointment date converted internally to YYYY-MM-DD (accept Indian DD/MM/YYYY, DD/MM/YY, or natural dates like '24 December' / 'tomorrow' from the customer, never ask the customer for YYYY-MM-DD)."
           },
           "preferred_time": {
             "type": "string",
-            "description": "Preferred local appointment time in 24-hour HH:MM format."
+            "description": "Preferred local appointment time converted internally to 24-hour HH:MM (accept 12-hour AM/PM like '2:30 PM' from the customer, never ask the customer for 24-hour HH:MM)."
           }
         },
         "required": [
@@ -65,6 +65,42 @@
       "parameters": {
         "type": "object",
         "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "search_laptops",
+      "description": "Search live laptop stock and 6-month, 18-month, and 36-month warranty pricing in INR. Use this whenever a customer asks about buying a laptop, available models, specs (i5, 16GB, Touch, M1, etc.), or budget.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Keywords or specs such as 'i5 16GB 512GB', 'MacBook', 'Dell Touch', or 'Ryzen'."
+          },
+          "brand": {
+            "type": "string",
+            "description": "Optional brand filter (e.g. Dell, HP, Lenovo, Apple, Microsoft)."
+          },
+          "min_price": {
+            "type": "integer",
+            "description": "Optional minimum 6-month warranty rate in INR (e.g. 13000)."
+          },
+          "max_price": {
+            "type": "integer",
+            "description": "Optional maximum 6-month warranty rate in INR (e.g. 30000)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12,
+            "description": "Maximum number of matching configurations to return."
+          }
+        },
         "required": [],
         "additionalProperties": false
       }

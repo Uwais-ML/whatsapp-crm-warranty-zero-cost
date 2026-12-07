@@ -1,5 +1,7 @@
+import json
 from datetime import date
 from typing import Annotated
+from uuid import NAMESPACE_URL, uuid5
 
 import psycopg2
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -8,13 +10,18 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from Backend.auth import require_admin
 from Backend.customer_utils import normalize_phone_number
 from Backend.database import get_db_connection
+from Backend.templates_service import render_template
 from Backend.warranty_reminders import (
     TwilioConfigurationError,
     TwilioMessageError,
     build_warranty_message,
     send_twilio_whatsapp_message,
 )
-from Database.warranty_service import ensure_warranty_table
+from Database.warranty_service import (
+    ensure_warranty_table,
+    get_simulated_date,
+    set_simulated_date,
+)
 
 router = APIRouter(
     prefix="/admin/warranties",
@@ -210,9 +217,19 @@ def simulate_warranty_day(
     events = []
     for phone_number, customer_name, device_model, expires_at in warranties:
         days_remaining = (expires_at - request.simulation_date).days
-        if days_remaining not in reminder_days:
+        if days_remaining != 0 and days_remaining not in reminder_days:
             continue
-        expiry_text = expires_at.isoformat()
+        expiry_text = expires_at.strftime("%d/%m/%Y")
+        template_key = "warranty_expired" if days_remaining == 0 else "warranty_reminder"
+        message, buttons = render_template(
+            template_key,
+            {
+                "customer_name": customer_name,
+                "device_model": device_model,
+                "days_remaining": days_remaining,
+                "expiry": expiry_text,
+            },
+        )
         events.append(
             {
                 "phone_number": phone_number,
@@ -220,12 +237,9 @@ def simulate_warranty_day(
                 "device_model": device_model,
                 "warranty_expires_at": expiry_text,
                 "days_remaining": days_remaining,
-                "message": build_warranty_message(
-                    customer_name,
-                    device_model,
-                    days_remaining,
-                    expiry_text,
-                ),
+                "template_key": template_key,
+                "message": message,
+                "buttons": buttons,
                 "delivery_status": "Sandbox preview — not sent",
             }
         )
@@ -263,7 +277,7 @@ def send_warranty_test_message(
 
     phone_number, customer_name, device_model, expires_at = warranty
     days_remaining = (expires_at - request.simulation_date).days
-    if days_remaining not in reminder_days:
+    if days_remaining != 0 and days_remaining not in reminder_days:
         raise HTTPException(
             status_code=409,
             detail="Choose a simulated date with a due reminder before sending a test.",
@@ -273,7 +287,7 @@ def send_warranty_test_message(
         customer_name,
         device_model,
         days_remaining,
-        expires_at.isoformat(),
+        expires_at.strftime("%d/%m/%Y"),
     )
     try:
         message_sid = send_twilio_whatsapp_message(phone_number, message)
@@ -287,4 +301,99 @@ def send_warranty_test_message(
         "message_sid": message_sid,
         "phone_number": phone_number,
         "simulation_date": request.simulation_date.isoformat(),
+    }
+
+
+@router.get("/simulated-date")
+def read_simulated_date(conn: AdminConnection) -> dict[str, str]:
+    return {"simulation_date": get_simulated_date(conn).isoformat()}
+
+
+@router.put("/simulated-date")
+def update_simulated_date_and_deliver(
+    request: SimulationInput,
+    conn: AdminConnection,
+) -> dict[str, object]:
+    """Persist the system simulated date and deliver due warranty reminders to customer inboxes."""
+    set_simulated_date(conn, request.simulation_date)
+    with conn.cursor() as cursor:
+        cursor.execute(
+            "SELECT reminder_days FROM warranty_reminder_settings WHERE id = 1;"
+        )
+        schedule_row = cursor.fetchone()
+        reminder_days = list(schedule_row[0]) if schedule_row else [10, 7, 4, 1]
+        cursor.execute(
+            """
+            SELECT phone_number, customer_name, device_model, warranty_expires_at
+            FROM user_warranties
+            WHERE warranty_expires_at IS NOT NULL
+            ORDER BY warranty_expires_at, customer_name, phone_number;
+            """
+        )
+        warranties = cursor.fetchall()
+
+    delivered = 0
+    for phone_number, customer_name, device_model, expires_at in warranties:
+        days_remaining = (expires_at - request.simulation_date).days
+        if days_remaining != 0 and days_remaining not in reminder_days:
+            continue
+        expiry_text = expires_at.strftime("%d/%m/%Y")
+        template_key = "warranty_expired" if days_remaining == 0 else "warranty_reminder"
+        message, buttons = render_template(
+            template_key,
+            {
+                "customer_name": customer_name,
+                "device_model": device_model,
+                "days_remaining": days_remaining,
+                "expiry": expiry_text,
+            },
+            conn=conn,
+        )
+        conversation_id = str(uuid5(NAMESPACE_URL, f"whatsapp:{phone_number}"))
+        sim_tag = f"warranty:{request.simulation_date.isoformat()}:{days_remaining}"
+        with conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT state FROM agent_conversations WHERE conversation_id = %s;",
+                    (conversation_id,),
+                )
+                row = cursor.fetchone()
+                state = (
+                    dict(row[0])
+                    if row and isinstance(row[0], dict)
+                    else {"messages": [], "pending_appointment": None}
+                )
+                messages = list(state.get("messages") or [])
+                delivered_tags = set(state.get("delivered_warranty_tags") or [])
+                if sim_tag not in delivered_tags:
+                    msg_entry: dict[str, object] = {
+                        "role": "assistant",
+                        "content": message,
+                    }
+                    if buttons:
+                        msg_entry["buttons"] = buttons
+                    messages.append(msg_entry)
+                    delivered_tags.add(sim_tag)
+                    state["messages"] = messages
+                    state["delivered_warranty_tags"] = sorted(delivered_tags)
+                    state["customer_profile"] = {
+                        "customer_name": customer_name,
+                        "phone": phone_number,
+                        "device_model": device_model,
+                        "warranty_expires_at": expires_at.isoformat(),
+                    }
+                    cursor.execute(
+                        """
+                        INSERT INTO agent_conversations (conversation_id, state)
+                        VALUES (%s, %s::jsonb)
+                        ON CONFLICT (conversation_id)
+                        DO UPDATE SET state = EXCLUDED.state, updated_at = now();
+                        """,
+                        (conversation_id, json.dumps(state, ensure_ascii=False)),
+                    )
+                    delivered += 1
+
+    return {
+        "simulation_date": request.simulation_date.isoformat(),
+        "delivered_to_inboxes": delivered,
     }

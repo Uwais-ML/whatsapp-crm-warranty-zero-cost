@@ -221,6 +221,23 @@
           "nullable": false
         }
       }
+    },
+    "laptop_catalog": {
+      "columns": {
+        "id": { "type": "bigserial", "primary_key": true },
+        "brand": { "type": "text", "nullable": false },
+        "model": { "type": "text", "nullable": false },
+        "processor": { "type": "text", "nullable": false },
+        "ram": { "type": "text", "nullable": false },
+        "ssd": { "type": "text", "nullable": false },
+        "screen": { "type": "text", "nullable": false },
+        "qty": { "type": "integer", "nullable": false },
+        "graphics": { "type": "text", "nullable": false },
+        "mrp": { "type": "integer", "nullable": false },
+        "rate_6m": { "type": "integer", "nullable": false },
+        "rate_18m": { "type": "integer", "nullable": false },
+        "rate_36m": { "type": "integer", "nullable": false }
+      }
     }
   },
   "sql": [
@@ -240,6 +257,9 @@
     "CREATE TABLE IF NOT EXISTS customer_payments (id bigserial PRIMARY KEY, customer_id bigint NOT NULL REFERENCES customers(id) ON DELETE CASCADE, appointment_id bigint REFERENCES appointments(id) ON DELETE SET NULL, amount numeric(12,2) NOT NULL CHECK (amount > 0), currency char(3) NOT NULL, note text NOT NULL DEFAULT '', paid_at timestamptz NOT NULL DEFAULT now());",
     "CREATE INDEX IF NOT EXISTS customer_payments_customer_id_idx ON customer_payments(customer_id);",
     "CREATE TABLE IF NOT EXISTS agent_conversations (conversation_id uuid PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());",
-    "CREATE TABLE IF NOT EXISTS whatsapp_webhook_messages (message_id text PRIMARY KEY, status text NOT NULL CHECK (status IN ('processing', 'processed', 'failed')), updated_at timestamptz NOT NULL DEFAULT now());"
+    "CREATE TABLE IF NOT EXISTS whatsapp_webhook_messages (message_id text PRIMARY KEY, status text NOT NULL CHECK (status IN ('processing', 'processed', 'failed')), updated_at timestamptz NOT NULL DEFAULT now());",
+    "CREATE TABLE IF NOT EXISTS laptop_catalog (id bigserial PRIMARY KEY, brand text NOT NULL, model text NOT NULL, processor text NOT NULL, ram text NOT NULL, ssd text NOT NULL, screen text NOT NULL, qty integer NOT NULL DEFAULT 1, graphics text NOT NULL DEFAULT '', mrp integer NOT NULL DEFAULT 0, rate_6m integer NOT NULL, rate_18m integer NOT NULL, rate_36m integer NOT NULL);",
+    "CREATE TABLE IF NOT EXISTS warranty_reminder_settings (id SMALLINT PRIMARY KEY CHECK (id = 1), reminder_days INTEGER[] NOT NULL DEFAULT ARRAY[10, 7, 4, 1]::INTEGER[], current_simulated_date DATE);",
+    "ALTER TABLE warranty_reminder_settings ADD COLUMN IF NOT EXISTS current_simulated_date DATE;"
   ]
 }

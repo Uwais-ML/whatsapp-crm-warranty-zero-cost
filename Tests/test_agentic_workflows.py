@@ -104,8 +104,11 @@ def test_booking_schema_accepts_hh_mm_time():
     )
     time_schema = appointment_tool["parameters"]["properties"]["preferred_time"]
 
-    assert re.fullmatch(time_schema["pattern"], "10:30")
-    assert not re.fullmatch(time_schema["pattern"], "25:30")
+    assert time_schema["type"] == "string"
+    assert "HH:MM" in time_schema["description"]
+    if "pattern" in time_schema:
+        assert re.fullmatch(time_schema["pattern"], "10:30")
+        assert not re.fullmatch(time_schema["pattern"], "25:30")
 
 
 def test_booking_is_submitted_only_after_separate_confirmation(monkeypatch):

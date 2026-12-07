@@ -43,16 +43,49 @@ def ensure_warranty_table(connection: psycopg2.extensions.connection) -> None:
             CREATE TABLE IF NOT EXISTS warranty_reminder_settings (
                 id SMALLINT PRIMARY KEY CHECK (id = 1),
                 reminder_days INTEGER[] NOT NULL
-                    DEFAULT ARRAY[10, 7, 4, 1]::INTEGER[]
+                    DEFAULT ARRAY[10, 7, 4, 1]::INTEGER[],
+                current_simulated_date DATE
             );
             """
         )
         cursor.execute(
             """
-            INSERT INTO warranty_reminder_settings (id, reminder_days)
-            VALUES (1, ARRAY[10, 7, 4, 1]::INTEGER[])
+            ALTER TABLE warranty_reminder_settings
+            ADD COLUMN IF NOT EXISTS current_simulated_date DATE;
+            """
+        )
+        cursor.execute(
+            """
+            INSERT INTO warranty_reminder_settings (id, reminder_days, current_simulated_date)
+            VALUES (1, ARRAY[10, 7, 4, 1]::INTEGER[], CURRENT_DATE)
             ON CONFLICT (id) DO NOTHING;
             """
+        )
+    connection.commit()
+
+
+def get_simulated_date(connection: psycopg2.extensions.connection) -> date:
+    """Return the persisted system simulated date, defaulting to today."""
+    ensure_warranty_table(connection)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT current_simulated_date FROM warranty_reminder_settings WHERE id = 1;"
+        )
+        row = cursor.fetchone()
+    return row[0] if row and row[0] is not None else date.today()
+
+
+def set_simulated_date(connection: psycopg2.extensions.connection, sim_date: date) -> None:
+    """Persist the system simulated date."""
+    ensure_warranty_table(connection)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE warranty_reminder_settings
+            SET current_simulated_date = %s
+            WHERE id = 1;
+            """,
+            (sim_date,),
         )
     connection.commit()
 

@@ -10,12 +10,15 @@ const DAYS = [
 
 const state = {
   page: "overview",
-  publicUrl: localStorage.getItem("repairPublicApiUrl") || "http://localhost:8000",
+  publicUrl: localStorage.getItem("repairPublicApiUrl") || (window.location.port === "5173" ? "http://localhost:8000" : window.location.origin),
   adminUrl: localStorage.getItem("repairAdminApiUrl") || "http://localhost:8001",
   adminToken: sessionStorage.getItem("repairAdminToken") || "",
   offers: [],
   today: null,
   schedule: null,
+  catalog: [],
+  simulatorCustomers: [],
+  simulatorDate: "",
   clients: [],
   customerProfile: null,
   selectedClient: null,
@@ -26,6 +29,14 @@ const state = {
   pendingChatMessages: [],
   chatDebounceTimer: null,
   chatMaxWaitTimer: null,
+  templates: [],
+  selectedTemplateKey: "",
+  templateEditorButtons: [],
+  templateIsNew: false,
+  broadcastAudience: [],
+  broadcastSelectedPhones: new Set(),
+  broadcastHistory: [],
+  welcomeTemplate: null,
 };
 sessionStorage.setItem("repairConversationId", state.conversationId);
 
@@ -76,14 +87,19 @@ function setPage(page) {
   $$(".nav-item").forEach((button) => button.classList.toggle("active", button.dataset.page === page));
   $("#pageCrumb").textContent = ({
     overview: "Overview",
+    catalog: "Live stock & catalog",
     business: "Business manager",
     appointments: "Appointments",
     crm: "Customer CRM",
+    warranties: "Warranty lab",
     "owner-chat": "Owner chat",
     simulator: "Bot simulator",
     broadcasts: "Broadcasts",
   })[page] || "Overview";
   if (page === "crm") refreshCustomerData();
+  if (page === "catalog") loadCatalog();
+  if (page === "simulator") loadSimulatorCustomers();
+  if (page === "broadcasts") loadBroadcastsData();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -139,9 +155,211 @@ function isApiReachable(result) {
   return result.status === "fulfilled" || (Number.isInteger(result.reason?.status) && result.reason.status < 500);
 }
 
+async function loadCatalog(showMessage = false) {
+  try {
+    const rows = await apiRequest(state.publicUrl, "/catalog");
+    state.catalog = Array.isArray(rows) ? rows : [];
+    const navCount = $("#navCatalogCount");
+    const pageCount = $("#catalogPageCount");
+    if (navCount) navCount.textContent = String(state.catalog.length);
+    if (pageCount) pageCount.textContent = String(state.catalog.length);
+    const brandSelect = $("#catalogBrandFilter");
+    if (brandSelect) {
+      const current = brandSelect.value || "all";
+      const brands = [...new Set(state.catalog.map((item) => item.brand))].sort();
+      brandSelect.innerHTML = `<option value="all">All brands (${brands.length})</option>` +
+        brands.map((brand) => `<option value="${escapeHtml(brand)}">${escapeHtml(brand)}</option>`).join("");
+      brandSelect.value = brands.includes(current) ? current : "all";
+    }
+    renderCatalogTable();
+    if (showMessage) setToast("Laptop catalog refreshed.");
+  } catch (error) {
+    const body = $("#catalogTableBody");
+    if (body) body.innerHTML = `<tr><td colspan="9" class="empty-inline">${escapeHtml(error.message)}</td></tr>`;
+    if (showMessage) setToast(error.message, "error");
+  }
+}
+
+function renderCatalogTable() {
+  const body = $("#catalogTableBody");
+  if (!body) return;
+  const query = ($("#catalogSearch")?.value || "").toLowerCase().trim();
+  const budget = $("#catalogBudgetFilter")?.value || "all";
+  const brand = $("#catalogBrandFilter")?.value || "all";
+
+  const filtered = state.catalog.filter((item) => {
+    if (brand !== "all" && item.brand !== brand) return false;
+    if (budget === "13-20" && (item.rate6m < 13000 || item.rate6m > 20000)) return false;
+    if (budget === "20-30" && (item.rate6m <= 20000 || item.rate6m > 30000)) return false;
+    if (budget === "30-40" && (item.rate6m <= 30000 || item.rate6m > 40000)) return false;
+    if (budget === "40+" && item.rate6m <= 40000) return false;
+    if (query) {
+      const hay = `${item.brand} ${item.model} ${item.processor} ${item.ram} ${item.ssd} ${item.screen} ${item.graphics}`.toLowerCase();
+      if (!query.split(/\s+/).every((tok) => hay.includes(tok))) return false;
+    }
+    return true;
+  });
+
+  if (!filtered.length) {
+    body.innerHTML = '<tr><td colspan="9" class="empty-inline">No matching laptops in stock.</td></tr>';
+    return;
+  }
+
+  const fmt = (num) => `₹${Number(num).toLocaleString("en-IN")}`;
+  body.innerHTML = filtered.slice(0, 150).map((item) => `
+    <tr>
+      <td><strong>${escapeHtml(item.brand)}</strong></td>
+      <td>${escapeHtml(item.model)}</td>
+      <td>${escapeHtml(item.processor)}</td>
+      <td>${escapeHtml(item.ram)} / ${escapeHtml(item.ssd)}</td>
+      <td>${escapeHtml(item.screen)}</td>
+      <td>${escapeHtml(String(item.qty))}</td>
+      <td><strong>${fmt(item.rate6m)}</strong></td>
+      <td>${fmt(item.rate18m)}</td>
+      <td>${fmt(item.rate36m)}</td>
+    </tr>
+  `).join("");
+}
+
+async function loadSimulatorCustomers() {
+  const select = $("#simulatorCustomerSelect");
+  if (!select) return;
+  try {
+    const data = await apiRequest(state.publicUrl, "/simulator/customers");
+    state.simulatorCustomers = data.customers || [];
+    state.simulatorDate = data.simulation_date || "";
+    const badge = $("#simulatorDateBadge");
+    if (badge && state.simulatorDate) {
+      badge.textContent = `Bot date: ${state.simulatorDate}`;
+    }
+    const previous = select.value;
+    select.innerHTML = '<option value="">Guest (General chat)</option>' +
+      state.simulatorCustomers.map((c) =>
+        `<option value="${escapeHtml(c.conversation_id)}">${escapeHtml(c.customer_name)} (${escapeHtml(c.phone_number)}) — ${escapeHtml(c.device_model)}</option>`
+      ).join("");
+    if (previous && state.simulatorCustomers.some((c) => c.conversation_id === previous)) {
+      select.value = previous;
+      await loadCustomerInbox(previous);
+    }
+  } catch (error) {
+    const meta = $("#simulatorProfileMeta");
+    if (meta) meta.textContent = `Could not load customer profiles: ${error.message}`;
+  }
+}
+
+async function loadCustomerInbox(conversationId) {
+  const container = $("#simulatorMessages");
+  const meta = $("#simulatorProfileMeta");
+  if (!conversationId) {
+    state.conversationId = sessionStorage.getItem("repairGuestConversationId") || crypto.randomUUID();
+    sessionStorage.setItem("repairGuestConversationId", state.conversationId);
+    sessionStorage.setItem("repairConversationId", state.conversationId);
+    if (meta) meta.textContent = "Browsing as guest. Select a customer to view their inbox & warranty alerts.";
+    container.innerHTML = '<div class="date-divider"><span>Today</span></div>';
+    renderSimulatorWelcome(container);
+    return;
+  }
+
+  state.conversationId = conversationId;
+  sessionStorage.setItem("repairConversationId", conversationId);
+  const customer = state.simulatorCustomers.find((c) => c.conversation_id === conversationId);
+  if (meta && customer) {
+    meta.textContent = `${customer.customer_name} · ${customer.device_model} · Warranty expires ${customer.warranty_expires_at || "N/A"}`;
+  }
+
+  try {
+    const inbox = await apiRequest(state.publicUrl, `/simulator/inbox/${conversationId}`);
+    const messages = inbox.messages || [];
+    container.innerHTML = `<div class="date-divider"><span>${escapeHtml(state.simulatorDate || "Inbox")}</span></div>`;
+    if (!messages.length) {
+      await renderSimulatorWelcome(container, customer ? `Hi ${customer.customer_name}! ` : "", inbox.welcome || null);
+      return;
+    }
+    messages.forEach((msg) => {
+      if (msg.role !== "user" && Array.isArray(msg.buttons) && msg.buttons.length) {
+        addBotQuickMenuBubble(container, msg.content, msg.buttons);
+      } else {
+        addChatMessage(container, msg.content, msg.role === "user" ? "outgoing" : "incoming");
+      }
+    });
+  } catch (error) {
+    container.innerHTML = '<div class="date-divider"><span>Inbox</span></div>';
+    addChatMessage(container, `Could not load inbox: ${error.message}`, "incoming");
+  }
+}
+
+function attachQuickReplyButtons(bubble, buttons = []) {
+  if (!Array.isArray(buttons) || !buttons.length) return;
+  const existing = $(".wa-quick-buttons", bubble);
+  if (existing) existing.remove();
+  const wrap = document.createElement("div");
+  wrap.className = "wa-quick-buttons";
+  buttons.forEach((btn) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "wa-quick-btn";
+    button.dataset.waAction = btn.id;
+    button.dataset.waLabel = btn.title;
+    button.textContent = btn.title;
+    wrap.append(button);
+  });
+  const timeEl = $("time", bubble);
+  bubble.insertBefore(wrap, timeEl);
+}
+
+function addBotQuickMenuBubble(container, text, buttons = []) {
+  const bubble = addChatMessage(container, text, "incoming");
+  attachQuickReplyButtons(bubble, buttons);
+  container.scrollTop = container.scrollHeight;
+  return bubble;
+}
+
+async function renderSimulatorWelcome(container, prefix = "", welcomeData = null) {
+  let welcome = welcomeData;
+  if (!welcome) {
+    try {
+      welcome = await apiRequest(state.publicUrl, "/simulator/welcome");
+      state.welcomeTemplate = welcome;
+    } catch {
+      welcome = state.welcomeTemplate || {
+        content: "Welcome to Expert IT Solution! 💻\nHow can we help you today? Tap an option below or type your question:",
+        buttons: [
+          { id: "buy_laptop", title: "💻 Buy a Laptop" },
+          { id: "repair_service", title: "🛠️ Repair / Service" },
+          { id: "inquire", title: "💬 Inquire" },
+        ],
+      };
+    }
+  }
+  const text = prefix && !String(welcome.content || "").startsWith(prefix)
+    ? `${prefix}${welcome.content}`
+    : welcome.content;
+  addBotQuickMenuBubble(container, text, welcome.buttons || []);
+}
+
+function handleQuickReplyAction(actionId, label) {
+  const knownActionIds = new Set([
+    "schedule_checkup",
+    "buy_laptop",
+    "repair_service",
+    "inquire",
+    "inquire_hours",
+    "inquire_offers",
+    "inquire_status",
+    "repair_status",
+    "budget_13_20",
+    "budget_20_30",
+    "budget_30_40",
+  ]);
+  const promptToSend = knownActionIds.has(actionId) ? actionId : (label || actionId);
+  answerSimulator(promptToSend, label || actionId);
+}
+
 async function refreshBusinessData(showMessage = false) {
   loadAdminAppointments();
   refreshCustomerData();
+  loadCatalog();
+  loadBroadcastsData();
   updateApiPill("checking", "Checking connection");
   const [offersResult, todayResult, hoursResult] = await Promise.allSettled([
     apiRequest(state.publicUrl, "/offers"),
@@ -729,6 +947,8 @@ async function consumeAgentStream(prompt, responseBubble) {
       }
       content.textContent += event.text;
       receivedText = true;
+    } else if (event.type === "buttons") {
+      attachQuickReplyButtons(responseBubble, event.buttons || []);
     } else if (event.type === "error") {
       throw new Error(event.message);
     }
@@ -772,7 +992,7 @@ async function flushSimulatorMessages() {
   try {
     await consumeAgentStream(prompt, responseBubble);
   } catch (error) {
-    responseText.textContent = `I couldn’t complete that request: ${error.message}`;
+    responseText.textContent = "We’re having trouble right now—please contact Expert IT Solution directly and our team will be happy to help.";
     responseText.classList.remove("stream-status");
   } finally {
     setSimulatorBusy(false);
@@ -788,10 +1008,10 @@ function scheduleSimulatorFlush() {
   state.chatDebounceTimer = window.setTimeout(flushSimulatorMessages, 800);
 }
 
-function answerSimulator(text) {
-  const prompt = text.trim();
+function answerSimulator(text, displayLabel = null) {
+  const prompt = String(text || "").trim();
   if (!prompt) return;
-  addChatMessage($("#simulatorMessages"), prompt, "outgoing");
+  addChatMessage($("#simulatorMessages"), displayLabel || prompt, "outgoing");
   state.pendingChatMessages.push(prompt);
   if (state.simulatorBusy) return;
   scheduleSimulatorFlush();
@@ -828,6 +1048,12 @@ function initializeEventHandlers() {
       return;
     }
 
+    const waBtn = event.target.closest("[data-wa-action]");
+    if (waBtn) {
+      handleQuickReplyAction(waBtn.dataset.waAction, waBtn.dataset.waLabel);
+      return;
+    }
+
     const command = event.target.closest("[data-command]");
     if (command) {
       submitOwnerChat(command.dataset.command);
@@ -841,17 +1067,25 @@ function initializeEventHandlers() {
     if (action === "close-offer") hideModal("offerModal");
     if (action === "new-offer") openOfferEditor();
     if (action === "refresh") refreshBusinessData(true);
+    if (action === "refresh-catalog") loadCatalog(true);
     if (action === "refresh-customers") refreshCustomerData(true);
+    if (action === "refresh-broadcasts") loadBroadcastsData(true);
+    if (action === "new-template") startNewTemplate();
     if (action === "clear-simulator") {
       window.clearTimeout(state.chatDebounceTimer);
       window.clearTimeout(state.chatMaxWaitTimer);
       state.chatDebounceTimer = null;
       state.chatMaxWaitTimer = null;
       state.pendingChatMessages = [];
+      const select = $("#simulatorCustomerSelect");
+      if (select) select.value = "";
       state.conversationId = crypto.randomUUID();
+      sessionStorage.setItem("repairGuestConversationId", state.conversationId);
       sessionStorage.setItem("repairConversationId", state.conversationId);
+      const meta = $("#simulatorProfileMeta");
+      if (meta) meta.textContent = "Browsing as guest. Select a customer to view their inbox & warranty alerts.";
       $("#simulatorMessages").innerHTML = '<div class="date-divider"><span>Today</span></div>';
-      addChatMessage($("#simulatorMessages"), "Conversation cleared. Ask about repairs, services, offers, or shop hours.", "incoming");
+      renderSimulatorWelcome($("#simulatorMessages"));
     }
     if (action === "edit-offer") {
       const offer = state.offers.find((item) => item.id === event.target.closest("[data-id]")?.dataset.id);
@@ -891,6 +1125,12 @@ function initializeEventHandlers() {
   $("#appointmentForm").addEventListener("submit", submitAppointment);
   $("#appointmentForm input[name='preferred_date']").min = currentDateInputValue();
   $("#clientSearch").addEventListener("input", renderClients);
+  $("#catalogSearch")?.addEventListener("input", renderCatalogTable);
+  $("#catalogBudgetFilter")?.addEventListener("change", renderCatalogTable);
+  $("#catalogBrandFilter")?.addEventListener("change", renderCatalogTable);
+  $("#simulatorCustomerSelect")?.addEventListener("change", (event) => {
+    loadCustomerInbox(event.currentTarget.value);
+  });
   $("#ownerChatForm").addEventListener("submit", (event) => {
     event.preventDefault();
     const input = $('input[name="message"]', event.currentTarget);
@@ -963,7 +1203,417 @@ async function updateAppointmentStatus(id, status) {
 window.updateAppointmentStatus = updateAppointmentStatus;
 document.getElementById("refreshAppointmentsBtn")?.addEventListener("click", loadAdminAppointments);
 
+function sampleRenderedText(body = "") {
+  return String(body)
+    .replace(/\{customer_name\}/g, "Vikram Joshi")
+    .replace(/\{device_model\}/g, "Acer Swift Go")
+    .replace(/\{days_remaining\}/g, "4")
+    .replace(/\{day_label\}/g, "days")
+    .replace(/\{expiry\}/g, "12/12/2026");
+}
+
+function renderTemplateList() {
+  const container = $("#templateList");
+  const select = $("#broadcastTemplateSelect");
+  if (!container) return;
+  if (!state.adminToken) {
+    container.innerHTML = '<div class="empty-inline">Add the Admin API token in Settings to manage templates.</div>';
+    if (select) select.innerHTML = '<option value="">Admin token required</option>';
+    return;
+  }
+  if (!state.templates.length) {
+    container.innerHTML = '<div class="empty-inline">No templates found.</div>';
+    if (select) select.innerHTML = "";
+    return;
+  }
+  container.innerHTML = state.templates.map((tpl) => {
+    const active = !state.templateIsNew && tpl.template_key === state.selectedTemplateKey;
+    const badge = tpl.is_system ? '<span class="status-tag neutral-tag">Core</span>' : '<span class="status-tag demo-tag">Custom</span>';
+    return `<button type="button" class="template-item${active ? " selected" : ""}" data-template-key="${escapeHtml(tpl.template_key)}">
+      <div class="template-item-head"><strong>${escapeHtml(tpl.name)}</strong>${badge}</div>
+      <small>${escapeHtml(tpl.description || tpl.body.slice(0, 65))}</small>
+    </button>`;
+  }).join("");
+
+  if (select) {
+    const previous = select.value;
+    select.innerHTML = state.templates
+      .map((tpl) => `<option value="${escapeHtml(tpl.template_key)}">${escapeHtml(tpl.name)}</option>`)
+      .join("");
+    if (previous && state.templates.some((tpl) => tpl.template_key === previous)) {
+      select.value = previous;
+    } else if (state.selectedTemplateKey && state.templates.some((tpl) => tpl.template_key === state.selectedTemplateKey)) {
+      select.value = state.selectedTemplateKey;
+    }
+    syncBroadcastBodyFromSelectedTemplate();
+  }
+}
+
+function renderTemplateButtonsEditor() {
+  const container = $("#templateButtonsEditor");
+  if (!container) return;
+  const buttons = state.templateEditorButtons || [];
+  if (!buttons.length) {
+    container.innerHTML = '<p class="muted small-text" style="margin:0;">No interactive buttons attached to this template.</p>';
+  } else {
+    container.innerHTML = buttons.map((btn, index) => `
+      <div class="btn-editor-row" data-btn-index="${index}">
+        <input type="text" data-btn-field="id" maxlength="64" value="${escapeHtml(btn.id || "")}" placeholder="Button ID (e.g. schedule_checkup)" />
+        <input type="text" data-btn-field="title" maxlength="40" value="${escapeHtml(btn.title || "")}" placeholder="Button label (e.g. 📅 Schedule)" />
+        <button type="button" class="small-action" data-remove-btn="${index}">Remove</button>
+      </div>
+    `).join("");
+  }
+  const addBtn = $("#addTemplateButtonBtn");
+  if (addBtn) addBtn.disabled = buttons.length >= 3;
+}
+
+function renderTemplateLivePreview() {
+  const preview = $("#templateLivePreview");
+  if (!preview) return;
+  const body = $("#templateBodyInput")?.value || "";
+  const rendered = escapeHtml(sampleRenderedText(body)).replace(/\n/g, "<br/>");
+  const btns = (state.templateEditorButtons || [])
+    .filter((b) => (b.title || "").trim())
+    .map((b) => `<div class="wa-quick-btn" style="cursor:default;">${escapeHtml(b.title)}</div>`)
+    .join("");
+  preview.innerHTML = `${rendered || '<span class="muted">Enter message text above…</span>'}${btns ? `<div class="wa-quick-buttons">${btns}</div>` : ""}<small>Preview with sample customer data</small>`;
+}
+
+function selectTemplate(templateKey) {
+  const tpl = state.templates.find((item) => item.template_key === templateKey);
+  if (!tpl) return;
+  state.templateIsNew = false;
+  state.selectedTemplateKey = tpl.template_key;
+  state.templateEditorButtons = (tpl.buttons || []).map((b) => ({ id: b.id, title: b.title }));
+  $("#templateEditorEyebrow").textContent = tpl.is_system ? "CORE BOT TEMPLATE" : "CUSTOM BROADCAST TEMPLATE";
+  $("#templateEditorHeading").textContent = tpl.name;
+  $("#templateKeyInput").value = tpl.template_key;
+  $("#templateNameInput").value = tpl.name || "";
+  $("#templateDescInput").value = tpl.description || "";
+  $("#templateBodyInput").value = tpl.body || "";
+  $("#resetTemplateBtn")?.classList.toggle("hidden", !tpl.is_system);
+  $("#deleteTemplateBtn")?.classList.toggle("hidden", Boolean(tpl.is_system));
+  renderTemplateList();
+  renderTemplateButtonsEditor();
+  renderTemplateLivePreview();
+}
+
+function startNewTemplate() {
+  state.templateIsNew = true;
+  state.selectedTemplateKey = "";
+  state.templateEditorButtons = [];
+  $("#templateEditorEyebrow").textContent = "NEW CUSTOM TEMPLATE";
+  $("#templateEditorHeading").textContent = "Create broadcast template";
+  $("#templateKeyInput").value = "";
+  $("#templateNameInput").value = "";
+  $("#templateDescInput").value = "";
+  $("#templateBodyInput").value = "Hi {customer_name}, ";
+  $("#resetTemplateBtn")?.classList.add("hidden");
+  $("#deleteTemplateBtn")?.classList.add("hidden");
+  renderTemplateList();
+  renderTemplateButtonsEditor();
+  renderTemplateLivePreview();
+  $("#templateNameInput")?.focus();
+}
+
+async function saveTemplate(event) {
+  event.preventDefault();
+  const submit = $("#saveTemplateBtn");
+  submit.disabled = true;
+  const payload = {
+    name: $("#templateNameInput").value.trim(),
+    description: $("#templateDescInput").value.trim(),
+    body: $("#templateBodyInput").value.trim(),
+    buttons: state.templateEditorButtons
+      .map((b) => ({ id: (b.id || "").trim(), title: (b.title || "").trim() }))
+      .filter((b) => b.id && b.title),
+  };
+  try {
+    let saved;
+    if (state.templateIsNew) {
+      saved = await apiRequest(state.adminUrl, "/admin/templates", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }, true);
+      setToast("Custom template created.");
+    } else {
+      const key = $("#templateKeyInput").value;
+      saved = await apiRequest(state.adminUrl, `/admin/templates/${encodeURIComponent(key)}`, {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }, true);
+      setToast("Template saved and active immediately.");
+    }
+    state.welcomeTemplate = null;
+    await loadBroadcastsData();
+    selectTemplate(saved.template_key);
+  } catch (error) {
+    setToast(error.message, "error");
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+async function resetActiveTemplate() {
+  const key = $("#templateKeyInput").value;
+  if (!key || state.templateIsNew) return;
+  if (!window.confirm("Reset this built-in template back to its default text and buttons?")) return;
+  try {
+    const reset = await apiRequest(state.adminUrl, `/admin/templates/${encodeURIComponent(key)}/reset`, {
+      method: "POST",
+    }, true);
+    state.welcomeTemplate = null;
+    await loadBroadcastsData();
+    selectTemplate(reset.template_key);
+    setToast("Template reset to default.");
+  } catch (error) {
+    setToast(error.message, "error");
+  }
+}
+
+async function deleteActiveTemplate() {
+  const key = $("#templateKeyInput").value;
+  if (!key || state.templateIsNew) return;
+  if (!window.confirm("Delete this custom template?")) return;
+  try {
+    await apiRequest(state.adminUrl, `/admin/templates/${encodeURIComponent(key)}`, {
+      method: "DELETE",
+    }, true);
+    state.selectedTemplateKey = "";
+    await loadBroadcastsData();
+    setToast("Template deleted.");
+  } catch (error) {
+    setToast(error.message, "error");
+  }
+}
+
+function syncBroadcastBodyFromSelectedTemplate() {
+  const key = $("#broadcastTemplateSelect")?.value;
+  const tpl = state.templates.find((item) => item.template_key === key);
+  const bodyEl = $("#broadcastCustomBody");
+  if (tpl && bodyEl) {
+    bodyEl.value = tpl.body || "";
+  }
+}
+
+function matchedAudienceForSegment() {
+  const segment = $("#broadcastSegmentSelect")?.value || "all";
+  return state.broadcastAudience.filter((item) => {
+    if (segment === "expiring_soon") return item.segments?.includes("expiring_soon");
+    if (segment === "expired") return item.segments?.includes("expired");
+    if (segment === "custom") return true;
+    return true;
+  });
+}
+
+function renderBroadcastAudience() {
+  const container = $("#broadcastAudienceList");
+  const countBadge = $("#broadcastMatchedCount");
+  if (!container) return;
+  if (!state.adminToken) {
+    container.innerHTML = '<div class="empty-inline">Add the Admin API token in Settings to load recipients.</div>';
+    if (countBadge) countBadge.textContent = "0 recipients";
+    return;
+  }
+  const segment = $("#broadcastSegmentSelect")?.value || "all";
+  const search = ($("#broadcastAudienceSearch")?.value || "").trim().toLowerCase();
+  const segmentList = matchedAudienceForSegment();
+  const visible = segmentList.filter((item) => {
+    if (!search) return true;
+    const hay = `${item.customer_name} ${item.phone_number} ${item.device_model}`.toLowerCase();
+    return hay.includes(search);
+  });
+
+  const activeCount = segment === "custom"
+    ? state.broadcastAudience.filter((item) => state.broadcastSelectedPhones.has(item.phone_number)).length
+    : segmentList.length;
+  if (countBadge) countBadge.textContent = `${activeCount} recipient${activeCount === 1 ? "" : "s"}`;
+
+  if (!visible.length) {
+    container.innerHTML = '<div class="empty-inline">No customers match this segment or filter.</div>';
+    return;
+  }
+  container.innerHTML = visible.map((item) => {
+    const checked = segment !== "custom" || state.broadcastSelectedPhones.has(item.phone_number);
+    const disabled = segment !== "custom" ? "disabled" : "";
+    const statusLabel = item.warranty_expires_at
+      ? (item.days_remaining <= 0 ? `Expired (${item.expiry_display})` : `${item.days_remaining}d left (${item.expiry_display})`)
+      : "CRM customer";
+    return `<div class="audience-row">
+      <label>
+        <input type="checkbox" data-audience-phone="${escapeHtml(item.phone_number)}" ${checked ? "checked" : ""} ${disabled} />
+        <span><strong>${escapeHtml(item.customer_name)}</strong> <small>${escapeHtml(item.phone_number)} · ${escapeHtml(item.device_model || "Laptop")}</small></span>
+      </label>
+      <small>${escapeHtml(statusLabel)}</small>
+    </div>`;
+  }).join("");
+}
+
+function renderBroadcastHistory() {
+  const container = $("#broadcastHistoryList");
+  if (!container) return;
+  if (!state.broadcastHistory.length) {
+    container.innerHTML = '<div class="empty-state">No broadcasts sent yet.</div>';
+    return;
+  }
+  container.innerHTML = state.broadcastHistory.map((item) => {
+    const when = item.created_at ? new Date(item.created_at).toLocaleString() : "";
+    const stats = [
+      item.simulator_delivered ? `${item.simulator_delivered} simulator` : "",
+      item.whatsapp_sent ? `${item.whatsapp_sent} WhatsApp sent` : "",
+      item.whatsapp_failed ? `${item.whatsapp_failed} failed` : "",
+    ].filter(Boolean).join(" · ") || `${item.recipient_count} processed`;
+    return `<article class="broadcast-history-item">
+      <div class="broadcast-history-top">
+        <strong>${escapeHtml(item.template_name)}</strong>
+        <span class="status-tag neutral-tag">${escapeHtml(item.channel)}</span>
+      </div>
+      <div class="broadcast-history-meta">Segment: ${escapeHtml(item.segment)} · ${escapeHtml(stats)}</div>
+      <div class="broadcast-history-meta">${escapeHtml(when)}</div>
+    </article>`;
+  }).join("");
+}
+
+async function sendBroadcast(event) {
+  event.preventDefault();
+  const templateKey = $("#broadcastTemplateSelect")?.value;
+  const segment = $("#broadcastSegmentSelect")?.value || "all";
+  const channel = $("#broadcastChannelSelect")?.value || "simulator";
+  const customBody = ($("#broadcastCustomBody")?.value || "").trim();
+  const phoneNumbers = segment === "custom" ? [...state.broadcastSelectedPhones] : [];
+  if (!templateKey) {
+    setToast("Choose a template first.", "error");
+    return;
+  }
+  if (segment === "custom" && !phoneNumbers.length) {
+    setToast("Select at least one customer recipient.", "error");
+    return;
+  }
+  if ((channel === "whatsapp" || channel === "both") && !window.confirm("Send this broadcast via WhatsApp to the selected customers?")) {
+    return;
+  }
+  const btn = $("#sendBroadcastBtn");
+  btn.disabled = true;
+  try {
+    const result = await apiRequest(state.adminUrl, "/admin/broadcasts/send", {
+      method: "POST",
+      body: JSON.stringify({
+        template_key: templateKey,
+        segment,
+        channel,
+        phone_numbers: phoneNumbers,
+        custom_body: customBody || null,
+      }),
+    }, true);
+    setToast(`Broadcast delivered to ${result.recipient_count} recipient(s).`);
+    await loadBroadcastsData();
+  } catch (error) {
+    setToast(error.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function loadBroadcastsData(showMessage = false) {
+  if (!state.adminToken) {
+    renderTemplateList();
+    renderBroadcastAudience();
+    renderBroadcastHistory();
+    return;
+  }
+  try {
+    const [templates, audienceResp, history] = await Promise.all([
+      apiRequest(state.adminUrl, "/admin/templates", {}, true),
+      apiRequest(state.adminUrl, "/admin/broadcasts/audience", {}, true),
+      apiRequest(state.adminUrl, "/admin/broadcasts/history", {}, true),
+    ]);
+    state.templates = Array.isArray(templates) ? templates : [];
+    state.broadcastAudience = audienceResp?.audience || [];
+    state.broadcastHistory = Array.isArray(history) ? history : [];
+    renderTemplateList();
+    if (!state.templateIsNew) {
+      const targetKey = state.templates.some((t) => t.template_key === state.selectedTemplateKey)
+        ? state.selectedTemplateKey
+        : (state.templates[0]?.template_key || "");
+      if (targetKey) selectTemplate(targetKey);
+    }
+    renderBroadcastAudience();
+    renderBroadcastHistory();
+    if (showMessage) setToast("Templates & broadcast audience refreshed.");
+  } catch (error) {
+    if (showMessage) setToast(error.message, "error");
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const tplBtn = event.target.closest("[data-template-key]");
+  if (tplBtn) {
+    selectTemplate(tplBtn.dataset.templateKey);
+    return;
+  }
+  const insertBtn = event.target.closest("[data-insert-var]");
+  if (insertBtn) {
+    const textarea = $("#templateBodyInput");
+    if (textarea) {
+      const token = insertBtn.dataset.insertVar;
+      const start = textarea.selectionStart ?? textarea.value.length;
+      const end = textarea.selectionEnd ?? textarea.value.length;
+      textarea.value = textarea.value.slice(0, start) + token + textarea.value.slice(end);
+      textarea.focus();
+      textarea.setSelectionRange(start + token.length, start + token.length);
+      renderTemplateLivePreview();
+    }
+    return;
+  }
+  const removeBtn = event.target.closest("[data-remove-btn]");
+  if (removeBtn) {
+    const idx = Number(removeBtn.dataset.removeBtn);
+    state.templateEditorButtons.splice(idx, 1);
+    renderTemplateButtonsEditor();
+    renderTemplateLivePreview();
+  }
+});
+
+$("#addTemplateButtonBtn")?.addEventListener("click", () => {
+  if (state.templateEditorButtons.length >= 3) return;
+  const idx = state.templateEditorButtons.length + 1;
+  state.templateEditorButtons.push({ id: `action_${idx}`, title: "Button" });
+  renderTemplateButtonsEditor();
+  renderTemplateLivePreview();
+});
+$("#templateButtonsEditor")?.addEventListener("input", (event) => {
+  const row = event.target.closest("[data-btn-index]");
+  if (!row) return;
+  const idx = Number(row.dataset.btnIndex);
+  const field = event.target.dataset.btnField;
+  if (field && state.templateEditorButtons[idx]) {
+    state.templateEditorButtons[idx][field] = event.target.value;
+    renderTemplateLivePreview();
+  }
+});
+$("#templateBodyInput")?.addEventListener("input", renderTemplateLivePreview);
+$("#templateEditorForm")?.addEventListener("submit", saveTemplate);
+$("#resetTemplateBtn")?.addEventListener("click", resetActiveTemplate);
+$("#deleteTemplateBtn")?.addEventListener("click", deleteActiveTemplate);
+$("#broadcastTemplateSelect")?.addEventListener("change", syncBroadcastBodyFromSelectedTemplate);
+$("#broadcastSegmentSelect")?.addEventListener("change", renderBroadcastAudience);
+$("#broadcastAudienceSearch")?.addEventListener("input", renderBroadcastAudience);
+$("#broadcastAudienceList")?.addEventListener("change", (event) => {
+  const phone = event.target.dataset.audiencePhone;
+  if (!phone) return;
+  if (event.target.checked) state.broadcastSelectedPhones.add(phone);
+  else state.broadcastSelectedPhones.delete(phone);
+  const countBadge = $("#broadcastMatchedCount");
+  if (countBadge && $("#broadcastSegmentSelect")?.value === "custom") {
+    countBadge.textContent = `${state.broadcastSelectedPhones.size} recipient${state.broadcastSelectedPhones.size === 1 ? "" : "s"}`;
+  }
+});
+$("#broadcastSendForm")?.addEventListener("submit", sendBroadcast);
+
 initializeEventHandlers();
+renderSimulatorWelcome($("#simulatorMessages"));
 renderClients();
 refreshBusinessData();
 loadAdminAppointments();
+loadBroadcastsData();
