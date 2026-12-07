@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from Backend.auth import require_admin
+from Backend.crm_sync_hooks import sync_customer_to_crm_safe
 from Backend.customer_utils import normalize_phone_number
 from Backend.database import get_db_connection
 
@@ -127,6 +128,7 @@ def create_or_update_customer(
             row = cursor.fetchone()
     if row is None:
         raise RuntimeError("The customer record was not saved.")
+    sync_customer_to_crm_safe(conn, row[0])
     return {"id": row[0], "phone": row[1], "customer_name": row[2]}
 
 

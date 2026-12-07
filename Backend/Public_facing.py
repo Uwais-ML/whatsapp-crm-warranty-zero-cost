@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import json
 import logging
 import time as monotonic_time
@@ -15,16 +16,25 @@ from starlette.responses import StreamingResponse
 from Agent.Agent import Agent
 from Backend.chat_sessions import load_conversation, save_conversation
 from Backend.cors import configure_frontend_cors
+from Backend.crm_sync_hooks import (
+    append_paused_user_message,
+    list_merged_simulator_customers,
+    stamp_exported_messages,
+    sync_appointment_to_crm_safe,
+)
 from Backend.customer_utils import normalize_phone_number
 from Backend.database import get_db_connection
+from Backend.public_crm import router as public_crm_router
 from Backend.templates_service import render_template
 from Backend.whatsapp_webhook import router as whatsapp_webhook_router
+from Database.crm_context_loader import enrich_conversation_state
 from Database.seed_catalog import ensure_default_working_hours, ensure_laptop_catalog
 from Database.warranty_service import get_simulated_date
 
 app = FastAPI(title="Expert IT Solution Public API")
 configure_frontend_cors(app)
 app.include_router(whatsapp_webhook_router)
+app.include_router(public_crm_router)
 logger = logging.getLogger(__name__)
 _conversation_locks: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
 
@@ -45,46 +55,53 @@ async def stream_chat(request: ChatRequest) -> StreamingResponse:
         started_at = monotonic_time.perf_counter()
         async with lock:
             agent = None
+            state = None
+            sim_date = None
+            db_ready = False
+            prev_len = 0
             try:
-                def _load_context() -> tuple[dict | None, date]:
-                    conn_iter = get_db_connection()
-                    conn = next(conn_iter)
+                accepts_current_date = "current_date" in inspect.signature(Agent.__init__).parameters
+
+                def _load_context() -> tuple[dict | None, date | None, bool]:
+                    loaded_state = load_conversation(request.conversation_id)
+                    if not accepts_current_date:
+                        return loaded_state, None, False
                     try:
-                        sim_date = get_simulated_date(conn)
-                        loaded_state = load_conversation(request.conversation_id)
-                        state_dict = (
-                            dict(loaded_state)
-                            if isinstance(loaded_state, dict)
-                            else {"messages": [], "pending_appointment": None}
+                        conn_iter = get_db_connection()
+                        conn = next(conn_iter)
+                    except Exception:
+                        return loaded_state, date.today(), False
+                    try:
+                        if not isinstance(conn, PgConnection):
+                            return loaded_state, date.today(), False
+                        active_sim_date = get_simulated_date(conn)
+                        enriched = enrich_conversation_state(
+                            conn, request.conversation_id, loaded_state, active_sim_date
                         )
-                        profile = dict(state_dict.get("customer_profile") or {})
-                        if not profile.get("warranty_expires_at"):
-                            with conn.cursor() as cursor:
-                                cursor.execute(
-                                    """
-                                    SELECT phone_number, customer_name, device_model, warranty_expires_at
-                                    FROM user_warranties;
-                                    """
-                                )
-                                for phone_num, cust_name, dev_model, exp_at in cursor.fetchall():
-                                    if uuid5(NAMESPACE_URL, f"whatsapp:{phone_num}") == request.conversation_id or (
-                                        profile.get("phone") and profile["phone"] == phone_num
-                                    ):
-                                        profile["phone"] = phone_num
-                                        if cust_name:
-                                            profile["customer_name"] = cust_name
-                                        if dev_model:
-                                            profile["device_model"] = dev_model
-                                        if exp_at:
-                                            profile["warranty_expires_at"] = exp_at.isoformat()
-                                        state_dict["customer_profile"] = profile
-                                        break
-                        return state_dict, sim_date
+                        return enriched, active_sim_date, True
                     finally:
                         conn_iter.close()
 
-                state, sim_date = await asyncio.to_thread(_load_context)
-                agent = Agent(conversation_state=state, current_date=sim_date)
+                state, sim_date, db_ready = await asyncio.to_thread(_load_context)
+                if isinstance(state, dict) and state.get("bot_auto_reply") is False:
+                    paused_state = append_paused_user_message(
+                        state, request.message, channel="simulator", sim_date=sim_date
+                    )
+                    await asyncio.to_thread(save_conversation, request.conversation_id, paused_state)
+                    paused_payload = {
+                        "type": "paused",
+                        "message": "Bot auto-reply is paused — the shop owner will reply directly.",
+                    }
+                    yield f"data: {json.dumps(paused_payload, ensure_ascii=False)}\n\n"
+                    yield 'data: {"type":"done"}\n\n'
+                    return
+
+                prev_len = len(state.get("messages") or []) if isinstance(state, dict) else 0
+                agent = (
+                    Agent(conversation_state=state, current_date=sim_date)
+                    if accepts_current_date
+                    else Agent(conversation_state=state)
+                )
                 async for event in agent.stream_response(request.message):
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
                 yield 'data: {"type":"done"}\n\n'
@@ -93,10 +110,15 @@ async def stream_chat(request: ChatRequest) -> StreamingResponse:
                 yield 'data: {"type":"error","message":"Please contact Expert IT Solution directly so our team can assist you."}\n\n'
             finally:
                 if agent is not None:
+                    exported = agent.export_state()
+                    if db_ready or getattr(agent, "_system_message", None) is not None:
+                        exported = stamp_exported_messages(
+                            exported, prev_len, channel="simulator", sim_date=sim_date
+                        )
                     await asyncio.to_thread(
                         save_conversation,
                         request.conversation_id,
-                        agent.export_state(),
+                        exported,
                     )
                 logger.info(
                     "Chat request timings total_ms=%.2f",
@@ -175,6 +197,9 @@ def book_appointment(
             if result is None:
                 raise RuntimeError("The appointment request was not saved.")
 
+    sync_appointment_to_crm_safe(
+        conn, customer[0], request.laptop_model, request.issue, request.preferred_date
+    )
     return {"appointment_id": result[0], "status": "requested"}
 
 
@@ -273,25 +298,7 @@ def list_simulator_customers(
     conn: Annotated[PgConnection, Depends(get_db_connection)],
 ) -> dict[str, object]:
     sim_date = get_simulated_date(conn)
-    with conn.cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT phone_number, customer_name, device_model, warranty_expires_at
-            FROM user_warranties
-            ORDER BY customer_name ASC, phone_number ASC;
-            """
-        )
-        rows = cursor.fetchall()
-    customers = [
-        {
-            "phone_number": row[0],
-            "customer_name": row[1],
-            "device_model": row[2],
-            "warranty_expires_at": row[3].isoformat() if row[3] else None,
-            "conversation_id": str(uuid5(NAMESPACE_URL, f"whatsapp:{row[0]}")),
-        }
-        for row in rows
-    ]
+    customers = list_merged_simulator_customers(conn)
     return {
         "simulation_date": sim_date.isoformat(),
         "customers": customers,
@@ -318,16 +325,28 @@ def get_simulator_inbox(
 ) -> dict[str, object]:
     with conn.cursor() as cursor:
         cursor.execute(
-            "SELECT state FROM agent_conversations WHERE conversation_id = %s;",
+            "SELECT state, updated_at FROM agent_conversations WHERE conversation_id = %s;",
             (str(conversation_id),),
         )
         row = cursor.fetchone()
-    raw_messages = (row[0].get("messages") if row and isinstance(row[0], dict) else None) or []
-    profile = (row[0].get("customer_profile") if row and isinstance(row[0], dict) else None) or {}
+    raw_state = dict(row[0]) if row and isinstance(row[0], dict) else None
+    updated_at = row[1] if row and len(row) > 1 else None
+    if isinstance(conn, PgConnection):
+        sim_date = get_simulated_date(conn)
+        state = enrich_conversation_state(conn, conversation_id, raw_state, sim_date)
+    else:
+        state = raw_state or {}
+    raw_messages = state.get("messages") or []
+    profile = state.get("customer_profile") or {}
+    bot_auto_reply = bool(state.get("bot_auto_reply", True))
     messages = [
         {
+            "id": msg.get("id") or "",
             "role": msg["role"],
             "content": msg["content"],
+            "sender": msg.get("sender") or ("customer" if msg["role"] == "user" else "bot"),
+            "channel": msg.get("channel") or "simulator",
+            "timestamp": msg.get("timestamp"),
             "simulated_date": msg.get("simulated_date"),
             "buttons": msg.get("buttons") if isinstance(msg.get("buttons"), list) else [],
         }
@@ -346,4 +365,7 @@ def get_simulator_inbox(
         "conversation_id": str(conversation_id),
         "messages": messages,
         "welcome": {"content": welcome_text, "buttons": welcome_buttons},
+        "updated_at": updated_at.isoformat() if updated_at else None,
+        "bot_auto_reply": bot_auto_reply,
+        "customer_profile": profile,
     }
