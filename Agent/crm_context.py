@@ -49,7 +49,7 @@ def _warranty_summary(profile: dict[str, Any], active_date: date) -> tuple[str, 
 def _format_purchase_summary(last_purchase: Any) -> str:
     if not isinstance(last_purchase, dict):
         return str(last_purchase).strip()
-    item = _first_str(last_purchase, ("item_or_device", "device_model", "laptop_model", "item", "model")) or "Laptop"
+    item = _first_str(last_purchase, ("item_name", "item_or_device", "device_model", "laptop_model", "item", "model")) or "Laptop"
     meta: list[str] = []
     date_str = _format_date(_first_val(last_purchase, ("invoice_date", "date", "purchased_at", "created_at")))
     if date_str:
@@ -66,10 +66,10 @@ def _format_purchase_summary(last_purchase: Any) -> str:
 def _format_repair_summary(last_repair: Any) -> str:
     if not isinstance(last_repair, dict):
         return str(last_repair).strip()
-    device = _first_str(last_repair, ("device_model", "item_or_device", "device", "laptop_model", "model")) or "Laptop"
+    device = _first_str(last_repair, ("device_model", "item_name", "item_or_device", "device", "laptop_model", "model")) or "Laptop"
     issue = _first_str(last_repair, ("issue", "issue_summary", "problem", "notes"))
     status = _first_str(last_repair, ("status",))
-    date_str = _format_date(_first_val(last_repair, ("repair_date", "date", "updated_at", "created_at")))
+    date_str = _format_date(_first_val(last_repair, ("repaired_at", "repair_date", "date", "updated_at", "created_at")))
     head = f"{device} - {issue}" if issue else device
     meta = [x for x in (f"status: {status}" if status else "", f"on {date_str}" if date_str else "") if x]
     return f"{head} ({', '.join(meta)})" if meta else head
