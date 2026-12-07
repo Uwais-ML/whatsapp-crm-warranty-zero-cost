@@ -129,6 +129,12 @@ function initCrmController() {
   });
 
   els.search?.addEventListener("input", (event) => { state.search = event.currentTarget.value; drawDir(); });
+  document.addEventListener("input", (event) => {
+    if (event.target.name === "custom_color" && event.target.closest("#crmTagEditorForm")) {
+      state.tagEditor.color = event.target.value;
+      document.querySelectorAll(".crm-color-dot.active").forEach((d) => d.classList.remove("active"));
+    }
+  });
 
   document.addEventListener("submit", async (event) => {
     if (event.target.id === "crmTagEditorForm" && state.selectedId) {

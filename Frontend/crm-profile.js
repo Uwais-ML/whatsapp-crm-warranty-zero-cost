@@ -78,7 +78,7 @@ function renderRepairsTab(profile) {
         <strong>${escapeHtml(rep.device_model || "Device")} — ${escapeHtml(rep.issue || "Repair")}</strong>
         <span class="crm-pill crm-pill-neutral">${escapeHtml(rep.status || "lead")} · ${escapeHtml(formatInr(rep.amount || 0))}</span>
       </div>
-      <div class="crm-record-meta">Date: ${escapeHtml(formatDateShort(rep.repair_date || rep.created_at))} · Warranty: ${escapeHtml(String(rep.warranty_months ?? 0))}m${rep.notes ? ` · ${escapeHtml(rep.notes)}` : ""}</div>
+      <div class="crm-record-meta">Date: ${escapeHtml(formatDateShort(rep.repaired_at || rep.repair_date || rep.created_at))} · Warranty: ${escapeHtml(String(rep.warranty_months ?? 0))}m${rep.notes ? ` · ${escapeHtml(rep.notes)}` : ""}</div>
     </article>`).join("") : '<div class="empty-inline">No repair jobs recorded yet.</div>';
   return `${form}<div class="crm-records-list">${rows}</div>`;
 }
@@ -93,7 +93,7 @@ function renderVisitsTab(profile) {
   </form>`;
   const rows = visits.length ? visits.map((v) => `
     <article class="crm-record-card">
-      <div class="crm-record-head"><strong>${escapeHtml(v.purpose || "Shop Visit")}</strong><small>${escapeHtml(formatDateShort(v.visit_date || v.created_at))}</small></div>
+      <div class="crm-record-head"><strong>${escapeHtml(v.purpose || "Shop Visit")}</strong><small>${escapeHtml(formatDateShort(v.visited_at || v.visit_date || v.created_at))}</small></div>
       ${v.notes ? `<div class="crm-record-meta">${escapeHtml(v.notes)}</div>` : ""}
     </article>`).join("") : '<div class="empty-inline">No store visits logged yet.</div>';
   return `${form}<div class="crm-records-list">${rows}</div>`;
@@ -126,6 +126,9 @@ export function renderProfile({ profile, activeTab, tagEditor, containerEl, hasT
     return;
   }
   const name = profile.customer_name || "Unnamed customer";
+  const referredBy = profile.referred_by && typeof profile.referred_by === "object"
+    ? (profile.referred_by.customer_name || profile.referred_by.phone || "")
+    : String(profile.referred_by || "");
   const waActive = Boolean(profile.conversation_id || String(profile.source || "").includes("whatsapp") || profile.canonical_phone);
   const tabBody = activeTab === "repairs" ? renderRepairsTab(profile)
     : activeTab === "visits" ? renderVisitsTab(profile)
@@ -162,7 +165,7 @@ export function renderProfile({ profile, activeTab, tagEditor, containerEl, hasT
       <div class="crm-metric-card"><span>Purchases</span><strong>${escapeHtml(formatInr(profile.purchases_total))}</strong><small>${Number(profile.closed_sales || 0)} closed deals</small></div>
       <div class="crm-metric-card"><span>Repairs</span><strong>${escapeHtml(formatInr(profile.repairs_total))}</strong><small>${Number(profile.completed_repairs || 0)} done · ${Number(profile.in_progress_repairs || 0)} active</small></div>
       <div class="crm-metric-card"><span>Visits</span><strong>${Number(profile.visits_count || 0)}</strong><small>Last: ${escapeHtml(formatDateShort(profile.last_visited || profile.last_visited_at))}</small></div>
-      <div class="crm-metric-card"><span>Referrals</span><strong>${Number(profile.referrals_count || 0)}</strong><small>${profile.referred_by ? `By ${escapeHtml(profile.referred_by)}` : "Referred friends"}</small></div>
+      <div class="crm-metric-card"><span>Referrals</span><strong>${Number(profile.referrals_count || 0)}</strong><small>${referredBy ? `By ${escapeHtml(referredBy)}` : "Referred friends"}</small></div>
     </div>
     <div class="crm-tabs">
       <button type="button" class="crm-tab-btn${activeTab === "purchases" ? " selected" : ""}" data-crm-tab="purchases">Purchases &amp; GST Invoices</button>

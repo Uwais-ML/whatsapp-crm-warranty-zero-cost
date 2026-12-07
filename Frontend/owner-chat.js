@@ -55,11 +55,12 @@ function initOwnerChat() {
       return;
     }
     const name = t.customer_name || formatPhoneDisplay(t.phone) || "Customer";
+    const deviceModel = t.device_model || t.customer_profile?.device_model || "";
     const paused = t.bot_auto_reply === false;
     headerEl.innerHTML = `
       <div class="owner-chat-customer">
         <span class="avatar">${escapeHtml(initialsFor(name))}</span>
-        <div><strong>${escapeHtml(name)}</strong><small>${escapeHtml(formatPhoneDisplay(t.phone))}${t.device_model ? ` · ${escapeHtml(t.device_model)}` : ""}</small></div>
+        <div><strong>${escapeHtml(name)}</strong><small>${escapeHtml(formatPhoneDisplay(t.phone))}${deviceModel ? ` · ${escapeHtml(deviceModel)}` : ""}</small></div>
       </div>
       <div class="owner-chat-controls">
         <button type="button" class="bot-toggle-btn${paused ? " paused" : ""}" data-owner-toggle-bot="1">
