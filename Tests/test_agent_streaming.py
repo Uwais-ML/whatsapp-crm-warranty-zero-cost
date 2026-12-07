@@ -1,4 +1,5 @@
 import asyncio
+from datetime import date
 import importlib
 import json
 import threading
@@ -98,9 +99,30 @@ def test_chat_stream_endpoint_loads_and_saves_conversation_state(monkeypatch):
     def fake_save(requested_id, state):
         saved.append((requested_id, state))
 
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def execute(self, _query, _params=None):
+            return None
+
+        def fetchall(self):
+            return []
+
+    class FakeConn:
+        def cursor(self):
+            return FakeCursor()
+
+    def fake_get_db():
+        yield FakeConn()
+
     class FakeAgent:
-        def __init__(self, conversation_state):
+        def __init__(self, conversation_state, current_date=None):
             assert conversation_state == initial_state
+            self.current_date = current_date
 
         async def stream_response(self, prompt):
             assert prompt == "Hello"
@@ -109,6 +131,8 @@ def test_chat_stream_endpoint_loads_and_saves_conversation_state(monkeypatch):
         def export_state(self):
             return {"turns": 3}
 
+    monkeypatch.setattr(public_api, "get_db_connection", fake_get_db)
+    monkeypatch.setattr(public_api, "get_simulated_date", lambda _conn: date(2026, 12, 7))
     monkeypatch.setattr(public_api, "load_conversation", fake_load)
     monkeypatch.setattr(public_api, "save_conversation", fake_save)
     monkeypatch.setattr(public_api, "Agent", FakeAgent)

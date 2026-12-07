@@ -54,7 +54,7 @@ class FakeWarrantyCursor:
 
     def execute(self, query: str, params: tuple[object, ...] | None = None) -> None:
         normalized_query = " ".join(query.split()).lower()
-        if normalized_query.startswith("create table"):
+        if normalized_query.startswith("create table") or normalized_query.startswith("alter table"):
             return
         if normalized_query.startswith("insert into warranty_reminder_settings"):
             return
@@ -364,7 +364,7 @@ def test_warranty_provider_override_does_not_change_other_message_provider(monke
         (
             "14155550101",
             "Hi Asha, your warranty for ThinkPad is due in 10 days "
-            "(expires 2030-01-11). Reply here if you'd like to schedule a checkup or extend it!",
+            "(expires 11/01/2030). Tap Schedule below if you'd like to book a checkup!",
         )
     ]
     assert marked == [("14155550101", 10)]
