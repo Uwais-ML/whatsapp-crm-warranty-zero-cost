@@ -11,10 +11,16 @@ from typing import Any, Callable
 from dotenv import load_dotenv
 from openai import AsyncOpenAI, OpenAI
 
+from Agent.crm_context import (
+    build_crm_prompt_context,
+    build_personalized_greeting,
+    validate_crm_lead_args,
+)
 from Backend.templates_service import format_expiry_display, render_template
 from Tools.book_appointment import book_appointment
 from Tools.check_offers import check_offers
 from Tools.check_working_hours import check_working_hours
+from Tools.create_crm_lead import create_crm_lead
 from Tools.search_knowledge import search_knowledge, search_knowledge_async
 from Tools.search_laptops import search_laptops
 
@@ -34,6 +40,7 @@ TOOL_FUNCTIONS: dict[str, Callable[..., Any]] = {
     "book_appointment": book_appointment,
     "check_offers": check_offers,
     "check_working_hours": check_working_hours,
+    "create_crm_lead": create_crm_lead,
     "search_knowledge": search_knowledge,
     "search_laptops": search_laptops,
 }
@@ -115,6 +122,7 @@ TOOL_PROGRESS_MESSAGES = {
     "book_appointment": "Reviewing the appointment details…",
     "check_offers": "Checking current offers…",
     "check_working_hours": "Checking shop hours…",
+    "create_crm_lead": "Saving your request for our team…",
     "search_knowledge": "Searching shop information…",
     "search_laptops": "Searching live laptop stock…",
 }
@@ -187,7 +195,7 @@ class Agent:
         if _shared_async_client is None:
             _shared_async_client = AsyncOpenAI(api_key=resolved_api_key, base_url=base_url)
         self.async_client = _shared_async_client
-        self._customer_profile: dict[str, str] | None = None
+        self._customer_profile: dict[str, Any] | None = None
         self._delivered_warranty_tags: list[str] | None = None
         self._warranty_checkup_active: bool = False
         self._last_buttons: list[dict[str, str]] = []
@@ -195,7 +203,9 @@ class Agent:
             profile = conversation_state.get("customer_profile")
             if isinstance(profile, dict):
                 self._customer_profile = {
-                    str(k): str(v) for k, v in profile.items() if v is not None
+                    str(k): (v.isoformat() if isinstance(v, (date, datetime)) else v)
+                    for k, v in profile.items()
+                    if v is not None
                 }
             tags = conversation_state.get("delivered_warranty_tags")
             if isinstance(tags, list):
@@ -203,14 +213,10 @@ class Agent:
             self._warranty_checkup_active = bool(
                 conversation_state.get("warranty_checkup_active", False)
             )
-        profile_note = ""
-        if self._customer_profile:
-            profile_note = (
-                " Known WhatsApp customer on file: "
-                + ", ".join(f"{k}={v}" for k, v in self._customer_profile.items())
-                + ". You already have their WhatsApp phone number, name, and laptop model (device_model)—do NOT ask for their phone number, name, or laptop model when booking an appointment; pass the known values directly to book_appointment."
-            )
-        active_date = current_date or date.today()
+        self._active_date = current_date or date.today()
+        active_date = self._active_date
+        crm_context = build_crm_prompt_context(self._customer_profile, active_date)
+        profile_note = f" {crm_context}" if crm_context else ""
         date_note = (
             f" Current system date (from Warranty Lab): "
             f"{active_date.strftime('%A, %d/%m/%Y')}."
@@ -262,6 +268,11 @@ class Agent:
                     "tool_call_id",
                     "name",
                     "buttons",
+                    "id",
+                    "sender",
+                    "channel",
+                    "timestamp",
+                    "simulated_date",
                 }
                 self._messages.extend(
                     {k: v for k, v in message.items() if k in allowed_keys}
@@ -293,9 +304,10 @@ class Agent:
         return buttons
 
     def _llm_messages(self) -> list[dict[str, Any]]:
-        """Return OpenAI-compatible message dicts without UI button metadata."""
+        """Return OpenAI-compatible message dicts without UI or channel metadata."""
+        openai_keys = {"role", "content", "tool_calls", "tool_call_id", "name"}
         return [
-            {k: v for k, v in message.items() if k != "buttons"}
+            {k: v for k, v in message.items() if k in openai_keys}
             for message in self._messages
         ]
 
@@ -326,10 +338,18 @@ class Agent:
 
         if GREETING_PATTERN.match(prompt):
             self._warranty_checkup_active = False
-            customer_name = (self._customer_profile or {}).get("customer_name") or "there"
-            text, buttons = render_template(
-                "first_message", {"customer_name": customer_name}
+            personalized = build_personalized_greeting(
+                self._customer_profile, self._active_date
             )
+            if personalized is not None:
+                text, buttons = personalized
+            else:
+                customer_name = str(
+                    (self._customer_profile or {}).get("customer_name") or "there"
+                )
+                text, buttons = render_template(
+                    "first_message", {"customer_name": customer_name}
+                )
             self._messages.append({"role": "user", "content": prompt})
             self._append_assistant_message(text, buttons)
             return text, buttons
@@ -368,8 +388,8 @@ class Agent:
             text, buttons = render_template(
                 "schedule_checkup",
                 {
-                    "customer_name": profile.get("customer_name") or "Customer",
-                    "device_model": profile.get("device_model") or "Laptop",
+                    "customer_name": str(profile.get("customer_name") or "Customer"),
+                    "device_model": str(profile.get("device_model") or "Laptop"),
                     "expiry": expiry_display,
                 },
             )
@@ -511,6 +531,17 @@ class Agent:
                             "role": "tool",
                             "tool_call_id": tool_call.id,
                             "content": json.dumps(tool_result, ensure_ascii=False),
+                        }
+                    )
+                    continue
+
+                if tool_name == "create_crm_lead":
+                    result = self._execute_crm_lead_tool(arguments)
+                    self._messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tool_call.id,
+                            "content": json.dumps(result, ensure_ascii=False),
                         }
                     )
                     continue
@@ -657,11 +688,22 @@ class Agent:
                     )
                     continue
 
+                if tool_name == "create_crm_lead":
+                    result = await asyncio.to_thread(
+                        self._execute_crm_lead_tool, arguments
+                    )
+                    self._messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tool_call["id"],
+                            "content": json.dumps(result, ensure_ascii=False),
+                        }
+                    )
+                    continue
+
                 if tool_name == "search_laptops":
                     self._used_laptop_stock_tool = True
                 async_function = ASYNC_TOOL_FUNCTIONS.get(tool_name)
-                if tool_name == "search_laptops":
-                    self._used_laptop_stock_tool = True
                 function = TOOL_FUNCTIONS.get(tool_name)
                 if async_function is not None:
                     result = await async_function(**arguments)
@@ -686,6 +728,38 @@ class Agent:
 
         raise RuntimeError("The assistant did not return a response.")
 
+    def _update_profile_from_crm_lead(
+        self, cleaned: dict[str, Any], result: Any
+    ) -> None:
+        if isinstance(result, dict) and result.get("error"):
+            return
+        profile = dict(self._customer_profile or {})
+        if cleaned.get("customer_name"):
+            profile["customer_name"] = cleaned["customer_name"]
+        if cleaned.get("phone"):
+            profile["phone"] = cleaned["phone"]
+        lead_type = cleaned.get("lead_type")
+        if lead_type == "sales" and profile.get("sales_stage") in (None, "", "none"):
+            profile["sales_stage"] = "lead"
+        elif lead_type == "repair" and profile.get("repair_stage") in (None, "", "none"):
+            profile["repair_stage"] = "lead"
+        if isinstance(result, dict):
+            for key in ("customer_id", "sales_stage", "repair_stage"):
+                if result.get(key) is not None:
+                    profile[key] = result[key]
+        self._customer_profile = profile
+
+    def _execute_crm_lead_tool(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        cleaned, error = validate_crm_lead_args(arguments, self._customer_profile)
+        if error is not None or cleaned is None:
+            return error or {"status": "missing_information"}
+        lead_function = TOOL_FUNCTIONS.get("create_crm_lead")
+        if lead_function is None:
+            raise ValueError("Unknown tool requested: create_crm_lead")
+        result = lead_function(**cleaned)
+        self._update_profile_from_crm_lead(cleaned, result)
+        return result if isinstance(result, dict) else {"result": result}
+
     def _extract_and_validate_appointment(
         self, arguments: dict[str, Any]
     ) -> tuple[dict[str, str] | None, tuple[dict[str, Any], str] | None]:
@@ -696,12 +770,15 @@ class Agent:
             if isinstance((value := arguments.get(field)), str) and value.strip()
         }
         if self._customer_profile:
-            if "customer_name" not in appointment and self._customer_profile.get("customer_name"):
-                appointment["customer_name"] = self._customer_profile["customer_name"].strip()
-            if "phone" not in appointment and self._customer_profile.get("phone"):
-                appointment["phone"] = self._customer_profile["phone"].strip()
-            if "laptop_model" not in appointment and self._customer_profile.get("device_model"):
-                appointment["laptop_model"] = self._customer_profile["device_model"].strip()
+            name_val = self._customer_profile.get("customer_name")
+            phone_val = self._customer_profile.get("phone") or self._customer_profile.get("phone_number")
+            model_val = self._customer_profile.get("device_model")
+            if "customer_name" not in appointment and isinstance(name_val, str) and name_val.strip():
+                appointment["customer_name"] = name_val.strip()
+            if "phone" not in appointment and isinstance(phone_val, str) and phone_val.strip():
+                appointment["phone"] = phone_val.strip()
+            if "laptop_model" not in appointment and isinstance(model_val, str) and model_val.strip():
+                appointment["laptop_model"] = model_val.strip()
 
         missing_fields = [
             APPOINTMENT_FIELD_LABELS[field]
@@ -716,7 +793,8 @@ class Agent:
             )
 
         if self._warranty_checkup_active and self._customer_profile:
-            expiry_raw = (self._customer_profile.get("warranty_expires_at") or "").strip()
+            expiry_val = self._customer_profile.get("warranty_expires_at")
+            expiry_raw = expiry_val.strip() if isinstance(expiry_val, str) else ""
             last_user = next(
                 (
                     msg["content"]
