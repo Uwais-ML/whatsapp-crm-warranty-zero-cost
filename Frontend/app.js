@@ -19,10 +19,6 @@ const state = {
   catalog: [],
   simulatorCustomers: [],
   simulatorDate: "",
-  clients: [],
-  customerProfile: null,
-  selectedClient: null,
-  clientFilter: "all",
   offerEditingId: "",
   simulatorBusy: false,
   conversationId: sessionStorage.getItem("repairConversationId") || crypto.randomUUID(),
@@ -96,10 +92,10 @@ function setPage(page) {
     simulator: "Bot simulator",
     broadcasts: "Broadcasts",
   })[page] || "Overview";
-  if (page === "crm") refreshCustomerData();
   if (page === "catalog") loadCatalog();
   if (page === "simulator") loadSimulatorCustomers();
   if (page === "broadcasts") loadBroadcastsData();
+  window.dispatchEvent(new CustomEvent("app:page-change", { detail: { page } }));
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -250,13 +246,22 @@ async function loadSimulatorCustomers() {
 async function loadCustomerInbox(conversationId) {
   const container = $("#simulatorMessages");
   const meta = $("#simulatorProfileMeta");
+  const pausedBanner = $("#simulatorPausedBanner");
   if (!conversationId) {
     state.conversationId = sessionStorage.getItem("repairGuestConversationId") || crypto.randomUUID();
     sessionStorage.setItem("repairGuestConversationId", state.conversationId);
     sessionStorage.setItem("repairConversationId", state.conversationId);
+    if (pausedBanner) pausedBanner.classList.add("hidden");
+    if (container) {
+      container.dataset.conversationId = state.conversationId;
+      container.dataset.updatedAt = "";
+      container.dataset.msgCount = "0";
+      container.dataset.botPaused = "false";
+    }
     if (meta) meta.textContent = "Browsing as guest. Select a customer to view their inbox & warranty alerts.";
     container.innerHTML = '<div class="date-divider"><span>Today</span></div>';
     renderSimulatorWelcome(container);
+    window.dispatchEvent(new CustomEvent("app:simulator-updated", { detail: { conversationId: state.conversationId, count: 0, updatedAt: "", botAutoReply: true } }));
     return;
   }
 
@@ -270,18 +275,30 @@ async function loadCustomerInbox(conversationId) {
   try {
     const inbox = await apiRequest(state.publicUrl, `/simulator/inbox/${conversationId}`);
     const messages = inbox.messages || [];
+    const botPaused = inbox.bot_auto_reply === false;
+    if (pausedBanner) pausedBanner.classList.toggle("hidden", !botPaused);
+    if (container) {
+      container.dataset.conversationId = conversationId;
+      container.dataset.updatedAt = inbox.updated_at || "";
+      container.dataset.msgCount = String(messages.length);
+      container.dataset.botPaused = String(botPaused);
+    }
     container.innerHTML = `<div class="date-divider"><span>${escapeHtml(state.simulatorDate || "Inbox")}</span></div>`;
     if (!messages.length) {
       await renderSimulatorWelcome(container, customer ? `Hi ${customer.customer_name}! ` : "", inbox.welcome || null);
+      window.dispatchEvent(new CustomEvent("app:simulator-updated", { detail: { conversationId, count: 0, updatedAt: inbox.updated_at || "", botAutoReply: !botPaused } }));
       return;
     }
     messages.forEach((msg) => {
+      const direction = msg.role === "user" ? "outgoing" : "incoming";
+      const label = msg.sender === "owner" ? "Shop Owner" : (msg.role === "user" ? "" : "AI Bot");
       if (msg.role !== "user" && Array.isArray(msg.buttons) && msg.buttons.length) {
-        addBotQuickMenuBubble(container, msg.content, msg.buttons);
+        addBotQuickMenuBubble(container, msg.content, msg.buttons, label);
       } else {
-        addChatMessage(container, msg.content, msg.role === "user" ? "outgoing" : "incoming");
+        addChatMessage(container, msg.content, direction, label);
       }
     });
+    window.dispatchEvent(new CustomEvent("app:simulator-updated", { detail: { conversationId, count: messages.length, updatedAt: inbox.updated_at || "", botAutoReply: !botPaused } }));
   } catch (error) {
     container.innerHTML = '<div class="date-divider"><span>Inbox</span></div>';
     addChatMessage(container, `Could not load inbox: ${error.message}`, "incoming");
@@ -307,8 +324,8 @@ function attachQuickReplyButtons(bubble, buttons = []) {
   bubble.insertBefore(wrap, timeEl);
 }
 
-function addBotQuickMenuBubble(container, text, buttons = []) {
-  const bubble = addChatMessage(container, text, "incoming");
+function addBotQuickMenuBubble(container, text, buttons = [], senderLabel = "") {
+  const bubble = addChatMessage(container, text, "incoming", senderLabel);
   attachQuickReplyButtons(bubble, buttons);
   container.scrollTop = container.scrollHeight;
   return bubble;
@@ -357,7 +374,7 @@ function handleQuickReplyAction(actionId, label) {
 
 async function refreshBusinessData(showMessage = false) {
   loadAdminAppointments();
-  refreshCustomerData();
+  window.dispatchEvent(new CustomEvent("app:refresh-crm", { detail: { showMessage: false } }));
   loadCatalog();
   loadBroadcastsData();
   updateApiPill("checking", "Checking connection");
@@ -686,7 +703,8 @@ async function submitAppointment(event) {
     setToast("Appointment request submitted. The shop still needs to confirm it.");
     form.reset();
     $("input[name='preferred_date']", form).min = currentDateInputValue();
-    await Promise.all([loadAdminAppointments(), refreshCustomerData()]);
+    await loadAdminAppointments();
+    window.dispatchEvent(new CustomEvent("app:refresh-crm", { detail: { showMessage: false } }));
   } catch (error) {
     setToast(error.message, "error");
   } finally {
@@ -694,191 +712,17 @@ async function submitAppointment(event) {
   }
 }
 
-function clientMarkup(client) {
-  const selected = client.id === state.selectedClient;
-  const name = client.customer_name || "Unnamed customer";
-  const activity = `${client.case_count} case${client.case_count === 1 ? "" : "s"} · ${client.payment_count} payment${client.payment_count === 1 ? "" : "s"}`;
-  const initials = name === "Unnamed customer" ? "?" : name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
-  return `<button class="client-card${selected ? " selected" : ""}" data-client-id="${client.id}">
-    <span class="avatar">${escapeHtml(initials)}</span>
-    <span class="client-card-copy"><strong>${escapeHtml(name)}</strong><small>${escapeHtml(client.phone)} · ${escapeHtml(activity)}</small></span>
-  </button>`;
-}
-
-function renderClients() {
-  const search = ($("#clientSearch").value || "").trim().toLowerCase();
-  const filtered = state.clients.filter((client) => {
-    const matchesText = `${client.customer_name || ""} ${client.phone}`.toLowerCase().includes(search);
-    const matchesType = state.clientFilter === "all"
-      || (state.clientFilter === "cases" && client.case_count > 0)
-      || (state.clientFilter === "payments" && client.payment_count > 0);
-    return matchesText && matchesType;
-  });
-  $("#clientList").innerHTML = filtered.length
-    ? filtered.map(clientMarkup).join("")
-    : '<div class="empty-inline">No customers match. Add a customer by phone or submit an appointment.</div>';
-
-  renderCustomerDetail();
-}
-
-function renderCustomerDetail() {
-  const detail = $("#clientDetail");
-  if (!state.adminToken) {
-    detail.innerHTML = '<div class="crm-placeholder">Enter the admin API token in Settings to view and manage customer records.</div>';
-    return;
-  }
-  const customer = state.customerProfile?.id === state.selectedClient
-    ? state.customerProfile
-    : state.clients.find((item) => item.id === state.selectedClient);
-  if (!customer) {
-    detail.innerHTML = '<div class="crm-placeholder">Select a customer, add one by phone, or submit an appointment request.</div>';
-    return;
-  }
-  if (!Array.isArray(customer.cases) || !Array.isArray(customer.payments)) {
-    detail.innerHTML = '<div class="crm-placeholder">Loading customer history…</div>';
-    return;
-  }
-
-  const name = customer.customer_name || "Unnamed customer";
-  const initials = name === "Unnamed customer" ? "?" : name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
-  const caseOptions = customer.cases.map((item) => (
-    `<option value="${item.id}">Case #${item.id} · ${escapeHtml(item.laptop_model)}</option>`
-  )).join("");
-  const cases = customer.cases.length
-    ? customer.cases.map((item) => `
-      <article class="crm-history-card">
-        <div><strong>Case #${item.id} · ${escapeHtml(item.laptop_model)}</strong><span class="status-tag neutral-tag">${escapeHtml(item.status)}</span></div>
-        <p>${escapeHtml(item.issue)}</p>
-        <small>Preferred: ${escapeHtml(item.preferred_date || "—")} at ${escapeHtml(item.preferred_time || "—")} · Created ${escapeHtml(item.created_at || "—")}</small>
-      </article>`).join("")
-    : '<p class="muted small-text">No appointment cases recorded.</p>';
-  const payments = customer.payments.length
-    ? customer.payments.map((item) => `
-      <article class="crm-history-card">
-        <div><strong>${escapeHtml(item.currency)} ${escapeHtml(item.amount)}</strong><small>Payment #${item.id}</small></div>
-        <p>${escapeHtml(item.note || "Payment logged by admin.")}</p>
-        <small>${escapeHtml(item.paid_at || "—")}${item.appointment_id ? ` · Linked to case #${item.appointment_id}` : ""}</small>
-      </article>`).join("")
-    : '<p class="muted small-text">No payments logged.</p>';
-
-  detail.innerHTML = `
-    <div class="client-profile-head">
-      <span class="avatar">${escapeHtml(initials)}</span>
-      <div><h2>${escapeHtml(name)}</h2><p>${escapeHtml(customer.phone)}</p></div>
-      <span class="status-tag neutral-tag">${customer.case_count} cases · ${customer.payment_count} payments</span>
-    </div>
-    <section class="crm-history-section"><h3>Appointment and repair history</h3>${cases}</section>
-    <section class="crm-history-section"><h3>Payments</h3>${payments}</section>
-    <form id="paymentForm" class="crm-payment-form">
-      <h3>Log a payment</h3>
-      <div class="crm-payment-fields">
-        <label class="field"><span>Amount</span><input name="amount" type="number" min="0.01" step="0.01" required /></label>
-        <label class="field"><span>Currency code</span><input name="currency" type="text" minlength="3" maxlength="3" pattern="[A-Za-z]{3}" required placeholder="e.g. INR" /></label>
-      </div>
-      <label class="field"><span>Related case <small>(optional)</small></span><select name="appointment_id"><option value="">General payment</option>${caseOptions}</select></label>
-      <label class="field"><span>Note <small>(optional)</small></span><input name="note" type="text" maxlength="500" placeholder="Repair payment, part purchase…" /></label>
-      <button class="button button-primary" type="submit">Save payment</button>
-    </form>`;
-}
-
-async function refreshCustomerData(showMessage = false) {
-  if (!$("#clientList")) return;
-  if (!state.adminToken) {
-    state.clients = [];
-    state.customerProfile = null;
-    state.selectedClient = null;
-    renderClients();
-    return;
-  }
-  try {
-    state.clients = await apiRequest(state.adminUrl, "/admin/customers", {}, true);
-    if (!state.clients.some((client) => client.id === state.selectedClient)) {
-      state.selectedClient = state.clients[0]?.id ?? null;
-    }
-    state.customerProfile = null;
-    renderClients();
-    if (state.selectedClient !== null) await loadCustomerProfile(state.selectedClient);
-    if (showMessage) setToast("Customer records refreshed.");
-  } catch (error) {
-    $("#clientList").innerHTML = `<div class="empty-inline">Could not load customers: ${escapeHtml(error.message)}</div>`;
-    $("#clientDetail").innerHTML = '<div class="crm-placeholder">Customer records could not be loaded.</div>';
-    if (showMessage) setToast(error.message, "error");
-  }
-}
-
-async function loadCustomerProfile(customerId) {
-  state.customerProfile = null;
-  renderCustomerDetail();
-  try {
-    state.customerProfile = await apiRequest(
-      state.adminUrl,
-      `/admin/customers/${customerId}`,
-      {},
-      true,
-    );
-    renderCustomerDetail();
-  } catch (error) {
-    $("#clientDetail").innerHTML = `<div class="crm-placeholder">Could not load customer history: ${escapeHtml(error.message)}</div>`;
-  }
-}
-
-async function saveCustomer(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const submit = $('button[type="submit"]', form);
-  submit.disabled = true;
-  const payload = Object.fromEntries(new FormData(form).entries());
-  if (!payload.customer_name) delete payload.customer_name;
-  try {
-    const customer = await apiRequest(
-      state.adminUrl,
-      "/admin/customers",
-      { method: "POST", body: JSON.stringify(payload) },
-      true,
-    );
-    form.reset();
-    await refreshCustomerData();
-    state.selectedClient = customer.id;
-    await loadCustomerProfile(customer.id);
-    renderClients();
-    setToast("Customer saved.");
-  } catch (error) {
-    setToast(error.message, "error");
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-async function saveCustomerPayment(event) {
-  event.preventDefault();
-  const customerId = state.selectedClient;
-  if (!customerId) return;
-  const form = event.currentTarget;
-  const submit = $('button[type="submit"]', form);
-  submit.disabled = true;
-  const payload = Object.fromEntries(new FormData(form).entries());
-  if (!payload.appointment_id) delete payload.appointment_id;
-  if (!payload.note) delete payload.note;
-  try {
-    await apiRequest(
-      state.adminUrl,
-      `/admin/customers/${customerId}/payments`,
-      { method: "POST", body: JSON.stringify(payload) },
-      true,
-    );
-    await refreshCustomerData();
-    setToast("Payment recorded.");
-  } catch (error) {
-    setToast(error.message, "error");
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-function addChatMessage(container, text, direction = "incoming") {
+function addChatMessage(container, text, direction = "incoming", senderLabel = "") {
   const message = document.createElement("div");
   message.className = `message-bubble ${direction}`;
+  if (senderLabel) {
+    const tag = document.createElement("span");
+    tag.className = "simulator-msg-label";
+    tag.textContent = senderLabel;
+    message.append(tag);
+  }
   const content = document.createElement("span");
+  content.className = "message-text";
   content.textContent = text;
   message.append(content);
   const time = document.createElement("time");
@@ -887,20 +731,6 @@ function addChatMessage(container, text, direction = "incoming") {
   container.append(message);
   container.scrollTop = container.scrollHeight;
   return message;
-}
-
-function ownerDemoReply(message) {
-  if (/offer/i.test(message)) return "Preview only: I didn’t change the saved offers. Open Business Manager to add or edit a live offer.";
-  if (/hour|closed|open/i.test(message)) return "Preview only: no schedule was changed. Open Business Manager to update the weekly hours.";
-  return "This owner-chat screen is a preview. No WhatsApp message was sent and no business data was changed.";
-}
-
-function submitOwnerChat(message) {
-  const trimmed = message.trim();
-  if (!trimmed) return;
-  const container = $("#ownerChatMessages");
-  addChatMessage(container, trimmed, "outgoing");
-  window.setTimeout(() => addChatMessage(container, ownerDemoReply(trimmed)), 280);
 }
 
 function setSimulatorBusy(isBusy) {
@@ -923,7 +753,7 @@ async function consumeAgentStream(prompt, responseBubble) {
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
-  const content = $("span", responseBubble);
+  const content = $(".message-text", responseBubble) || $("span", responseBubble);
   let buffer = "";
   let receivedText = false;
   const handleEvent = (frame) => {
@@ -949,6 +779,16 @@ async function consumeAgentStream(prompt, responseBubble) {
       receivedText = true;
     } else if (event.type === "buttons") {
       attachQuickReplyButtons(responseBubble, event.buttons || []);
+    } else if (event.type === "paused") {
+      $("#simulatorPausedBanner")?.classList.remove("hidden");
+      const msgBox = $("#simulatorMessages");
+      if (msgBox) msgBox.dataset.botPaused = "true";
+      content.textContent = event.message || event.text || "Bot auto-reply is paused — your message was delivered to the shop owner.";
+      content.classList.add("stream-status");
+      receivedText = true;
+      window.dispatchEvent(new CustomEvent("app:simulator-updated", {
+        detail: { conversationId: state.conversationId, botAutoReply: false, paused: true },
+      }));
     } else if (event.type === "error") {
       throw new Error(event.message);
     }
@@ -986,11 +826,12 @@ async function flushSimulatorMessages() {
   const prompt = state.pendingChatMessages.splice(0).join("\n");
   setSimulatorBusy(true);
   const responseBubble = addChatMessage($("#simulatorMessages"), "");
-  const responseText = $("span", responseBubble);
+  const responseText = $(".message-text", responseBubble) || $("span", responseBubble);
   responseText.textContent = "Thinking…";
   responseText.classList.add("stream-status");
   try {
     await consumeAgentStream(prompt, responseBubble);
+    window.dispatchEvent(new CustomEvent("app:simulator-updated", { detail: { conversationId: state.conversationId } }));
   } catch (error) {
     responseText.textContent = "We’re having trouble right now—please contact Expert IT Solution directly and our team will be happy to help.";
     responseText.classList.remove("stream-status");
@@ -1026,22 +867,6 @@ function initializeEventHandlers() {
       return;
     }
 
-    const clientButton = event.target.closest("[data-client-id]");
-    if (clientButton) {
-      state.selectedClient = Number(clientButton.dataset.clientId);
-      renderClients();
-      loadCustomerProfile(state.selectedClient);
-      return;
-    }
-
-    const filter = event.target.closest("[data-filter]");
-    if (filter) {
-      state.clientFilter = filter.dataset.filter;
-      $$(".filter-chip").forEach((button) => button.classList.toggle("selected", button === filter));
-      renderClients();
-      return;
-    }
-
     const prompt = event.target.closest("[data-prompt]");
     if (prompt) {
       answerSimulator(prompt.dataset.prompt);
@@ -1054,12 +879,6 @@ function initializeEventHandlers() {
       return;
     }
 
-    const command = event.target.closest("[data-command]");
-    if (command) {
-      submitOwnerChat(command.dataset.command);
-      return;
-    }
-
     const action = event.target.closest("[data-action]")?.dataset.action;
     if (!action) return;
     if (action === "settings") openSettings();
@@ -1068,7 +887,6 @@ function initializeEventHandlers() {
     if (action === "new-offer") openOfferEditor();
     if (action === "refresh") refreshBusinessData(true);
     if (action === "refresh-catalog") loadCatalog(true);
-    if (action === "refresh-customers") refreshCustomerData(true);
     if (action === "refresh-broadcasts") loadBroadcastsData(true);
     if (action === "new-template") startNewTemplate();
     if (action === "clear-simulator") {
@@ -1082,10 +900,12 @@ function initializeEventHandlers() {
       state.conversationId = crypto.randomUUID();
       sessionStorage.setItem("repairGuestConversationId", state.conversationId);
       sessionStorage.setItem("repairConversationId", state.conversationId);
+      $("#simulatorPausedBanner")?.classList.add("hidden");
       const meta = $("#simulatorProfileMeta");
       if (meta) meta.textContent = "Browsing as guest. Select a customer to view their inbox & warranty alerts.";
       $("#simulatorMessages").innerHTML = '<div class="date-divider"><span>Today</span></div>';
       renderSimulatorWelcome($("#simulatorMessages"));
+      window.dispatchEvent(new CustomEvent("app:simulator-updated", { detail: { conversationId: state.conversationId } }));
     }
     if (action === "edit-offer") {
       const offer = state.offers.find((item) => item.id === event.target.closest("[data-id]")?.dataset.id);
@@ -1108,10 +928,6 @@ function initializeEventHandlers() {
     refreshBusinessData(true);
   });
   $("#offerForm").addEventListener("submit", saveOffer);
-  $("#customerForm").addEventListener("submit", saveCustomer);
-  document.addEventListener("submit", (event) => {
-    if (event.target.id === "paymentForm") saveCustomerPayment(event);
-  });
   $("#todayForm").addEventListener("submit", saveToday);
   $("#todayClosed").addEventListener("change", (event) => {
     $("#todayOpen").disabled = event.currentTarget.checked;
@@ -1124,24 +940,29 @@ function initializeEventHandlers() {
   $("#hoursForm").addEventListener("submit", saveHours);
   $("#appointmentForm").addEventListener("submit", submitAppointment);
   $("#appointmentForm input[name='preferred_date']").min = currentDateInputValue();
-  $("#clientSearch").addEventListener("input", renderClients);
   $("#catalogSearch")?.addEventListener("input", renderCatalogTable);
   $("#catalogBudgetFilter")?.addEventListener("change", renderCatalogTable);
   $("#catalogBrandFilter")?.addEventListener("change", renderCatalogTable);
   $("#simulatorCustomerSelect")?.addEventListener("change", (event) => {
     loadCustomerInbox(event.currentTarget.value);
   });
-  $("#ownerChatForm").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const input = $('input[name="message"]', event.currentTarget);
-    submitOwnerChat(input.value);
-    input.value = "";
-  });
   $("#simulatorForm").addEventListener("submit", (event) => {
     event.preventDefault();
     const input = $('input[name="message"]', event.currentTarget);
     answerSimulator(input.value);
     input.value = "";
+  });
+
+  window.addEventListener("app:open-owner-chat", () => setPage("owner-chat"));
+  window.addEventListener("app:open-crm-customer", () => setPage("crm"));
+  window.addEventListener("app:reload-simulator-inbox", (event) => {
+    const cid = event.detail?.conversationId;
+    if (!cid || cid === state.conversationId) {
+      loadCustomerInbox(state.conversationId);
+    }
+  });
+  window.addEventListener("app:show-toast", (event) => {
+    if (event.detail?.message) setToast(event.detail.message, event.detail.type || "success");
   });
 
   document.addEventListener("keydown", (event) => {
@@ -1197,7 +1018,8 @@ async function updateAppointmentStatus(id, status) {
     },
     body: JSON.stringify({ status }),
   });
-  await Promise.all([loadAdminAppointments(), refreshCustomerData()]);
+  await loadAdminAppointments();
+  window.dispatchEvent(new CustomEvent("app:refresh-crm", { detail: { showMessage: false } }));
 }
 
 window.updateAppointmentStatus = updateAppointmentStatus;
@@ -1613,7 +1435,6 @@ $("#broadcastSendForm")?.addEventListener("submit", sendBroadcast);
 
 initializeEventHandlers();
 renderSimulatorWelcome($("#simulatorMessages"));
-renderClients();
 refreshBusinessData();
 loadAdminAppointments();
 loadBroadcastsData();
