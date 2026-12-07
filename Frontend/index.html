@@ -13,8 +13,13 @@
     />
     <link rel="stylesheet" href="./styles.css?v=3" />
     <link rel="stylesheet" href="./warranty-lab.css" />
+    <link rel="stylesheet" href="./crm-styles.css" />
+    <link rel="stylesheet" href="./owner-chat.css" />
     <script src="./app.js?v=3" defer></script>
     <script src="./warranty-lab.js" type="module"></script>
+    <script src="./crm-controller.js" type="module"></script>
+    <script src="./owner-chat.js" type="module"></script>
+    <script src="./simulator-sync.js" type="module"></script>
   </head>
   <body>
     <div class="app-shell">
@@ -57,7 +62,6 @@
           </button>
           <button class="nav-item" data-page="owner-chat">
             <span class="nav-icon">▤</span><span>Owner chat</span>
-            <span class="nav-badge demo-badge">DEMO</span>
           </button>
           <button class="nav-item" data-page="simulator">
             <span class="nav-icon">✳</span><span>Bot simulator</span>
@@ -170,7 +174,7 @@
                 </div>
                 <div class="notice-card">
                   <span class="notice-icon">i</span>
-                  <p><strong>Owner chat is a preview.</strong> Use Business Manager, Broadcasts, and Warranty Lab for live updates.</p>
+                  <p><strong>Live Owner Chat is active.</strong> Reply to customers directly, pause bot auto-replies anytime, and manage CRM stages &amp; Vyapar invoices.</p>
                 </div>
               </article>
             </div>
@@ -310,23 +314,42 @@
 
           <section class="page" data-view="crm">
             <div class="page-heading heading-with-action">
-              <div><p class="eyebrow">CUSTOMER RELATIONSHIPS</p><h1>Customer CRM <span class="status-tag neutral-tag">Live records</span></h1><p class="page-subtitle">Customers are matched by phone. Appointments and manually logged payments appear in their history.</p></div>
-              <button class="button button-secondary" data-action="refresh-customers" type="button">Refresh customers</button>
+              <div>
+                <p class="eyebrow">CUSTOMER RELATIONSHIPS</p>
+                <h1>Customer CRM <span class="status-tag neutral-tag">Live records</span></h1>
+                <p class="page-subtitle">Track sales &amp; repair stages, color-coded tags, Vyapar GST invoices, visits, and referrals.</p>
+              </div>
+              <div class="crm-header-actions">
+                <button class="button button-secondary" data-crm-action="open-bulk-import" type="button">Bulk Vyapar Import</button>
+                <button class="button button-secondary" data-crm-action="open-gst-pdf" type="button">Attach GST PDF</button>
+                <button class="button button-secondary" data-crm-action="open-tag-rules" type="button">Tag Rules</button>
+                <button class="button button-primary" data-crm-action="open-add-customer" type="button">＋ Add Customer</button>
+                <button class="button button-secondary" data-crm-action="refresh-crm" type="button">↻ Refresh</button>
+              </div>
             </div>
-            <div class="crm-layout panel">
-              <aside class="client-column">
-                <form id="customerForm" class="crm-customer-form">
-                  <label class="field"><span>Phone number</span><input name="phone" type="tel" required maxlength="40" placeholder="Customer phone" /></label>
-                  <label class="field"><span>Name <small>(optional)</small></span><input name="customer_name" type="text" maxlength="120" placeholder="Customer name" /></label>
-                  <button class="button button-primary button-full" type="submit">Add or update customer</button>
-                </form>
-                <div class="client-search"><span>⌕</span><input id="clientSearch" type="search" placeholder="Search customers by name or phone" /></div>
-                <div class="client-filters" id="clientFilters">
-                  <button class="filter-chip selected" data-filter="all">All</button><button class="filter-chip" data-filter="cases">With cases</button><button class="filter-chip" data-filter="payments">With payments</button>
+            <div class="crm-shell panel">
+              <aside class="crm-directory-panel" id="crmDirectoryPanel">
+                <div class="crm-search-wrap">
+                  <span>⌕</span>
+                  <input id="crmSearchInput" type="search" placeholder="Search by name or phone…" />
                 </div>
-                <div id="clientList" class="client-list"></div>
+                <div class="crm-filter-chips" id="crmFilterChips">
+                  <button class="crm-chip selected" type="button" data-crm-filter="all">All</button>
+                  <button class="crm-chip" type="button" data-crm-filter="sales:lead">Sales: Lead</button>
+                  <button class="crm-chip" type="button" data-crm-filter="sales:closed">Sales: Closed</button>
+                  <button class="crm-chip" type="button" data-crm-filter="sales:repeat">Sales: Repeat</button>
+                  <button class="crm-chip" type="button" data-crm-filter="repair:lead">Repair: Lead</button>
+                  <button class="crm-chip" type="button" data-crm-filter="repair:closed">Repair: Closed</button>
+                  <button class="crm-chip" type="button" data-crm-filter="repair:repeat">Repair: Repeat</button>
+                  <button class="crm-chip" type="button" data-crm-filter="source:whatsapp_bot">WhatsApp Bot</button>
+                  <button class="crm-chip" type="button" data-crm-filter="source:vyapar">Vyapar</button>
+                </div>
+                <p class="crm-directory-count" id="crmDirectoryCount">0 customers</p>
+                <div class="crm-client-list" id="crmClientList"></div>
               </aside>
-              <section class="client-detail" id="clientDetail"></section>
+              <section class="crm-profile-panel" id="crmProfilePanel">
+                <div class="crm-placeholder">Enter the admin API token in Settings or select a customer to view their CRM profile.</div>
+              </section>
             </div>
           </section>
 
@@ -406,25 +429,51 @@
           </section>
 
           <section class="page" data-view="owner-chat">
-            <div class="page-heading">
-              <div><p class="eyebrow">OWNER ADMIN CHAT</p><h1>Update the bot by chat <span class="status-tag demo-tag">Preview</span></h1><p class="page-subtitle">A non-sending demo of the WhatsApp owner experience.</p></div>
-            </div>
-            <div class="owner-chat-layout panel">
-              <div class="chat-preview">
-                <div class="chat-header"><span class="avatar avatar-bot">P</span><div><strong>Pranav Repair Centre</strong><small><span class="tiny-dot green-dot"></span> Owner preview · messages are local only</small></div><span class="chat-menu">···</span></div>
-                <div class="chat-body demo-wallpaper" id="ownerChatMessages" aria-live="polite">
-                  <div class="date-divider"><span>Today</span></div>
-                  <div class="message-bubble incoming">Hi! I’m your owner assistant preview. Try one of the sample commands to see the kind of response you could expect.<time>10:14 AM</time></div>
-                </div>
-                <form class="chat-compose" id="ownerChatForm"><input name="message" autocomplete="off" placeholder="Try: Add offer: free laptop cleaning" aria-label="Owner demo message" /><button class="send-button" type="submit" aria-label="Send demo message">↑</button></form>
+            <div class="page-heading heading-with-action">
+              <div>
+                <p class="eyebrow">LIVE WHATSAPP &amp; SIMULATOR INBOX</p>
+                <h1>Owner chat <span class="status-tag neutral-tag">Live inbox</span></h1>
+                <p class="page-subtitle">Switch between live customer threads, take over from the AI bot anytime, or jump straight to their CRM record.</p>
               </div>
-              <aside class="demo-command-panel">
-                <p class="eyebrow">TRY A SAMPLE COMMAND</p><h2>Quick examples</h2>
-                <button class="command-sample" data-command="Add offer: Free laptop cleaning with every repair">“Add offer: Free laptop cleaning”</button>
-                <button class="command-sample" data-command="Mark Saturday as closed">“Mark Saturday as closed”</button>
-                <button class="command-sample" data-command="Change today's diagnostic fee to 350">“Change today’s diagnostic fee”</button>
-                <div class="notice-card compact-notice"><span class="notice-icon">i</span><p>This is a UI preview only. It does not send WhatsApp messages or change saved business data.</p></div>
+              <button class="button button-secondary" id="ownerChatRefreshBtn" type="button">↻ Refresh inbox</button>
+            </div>
+            <div class="owner-inbox-layout panel">
+              <aside class="owner-threads-panel" id="ownerChatThreadsPanel">
+                <div class="crm-search-wrap">
+                  <span>⌕</span>
+                  <input id="ownerChatSearch" type="search" placeholder="Search customer or phone…" />
+                </div>
+                <div class="owner-threads-filters" id="ownerChatFilters">
+                  <button class="crm-chip selected" type="button" data-owner-filter="all">All</button>
+                  <button class="crm-chip" type="button" data-owner-filter="paused">Bot Paused</button>
+                  <button class="crm-chip" type="button" data-owner-filter="active">Bot Active</button>
+                </div>
+                <div class="owner-thread-list" id="ownerChatThreadList">
+                  <div class="empty-inline">Connect Admin API token in Settings to load live conversations.</div>
+                </div>
               </aside>
+              <section class="owner-chat-panel" id="ownerChatPanel">
+                <div class="owner-chat-header" id="ownerChatHeader">
+                  <div class="owner-chat-customer">
+                    <span class="avatar avatar-bot">?</span>
+                    <div><strong>Select a conversation</strong><small>Choose a customer thread on the left</small></div>
+                  </div>
+                  <div class="owner-chat-controls"></div>
+                </div>
+                <div class="owner-chat-messages demo-wallpaper" id="ownerChatMessages" aria-live="polite">
+                  <div class="empty-state" style="margin:auto;background:rgba(255,255,255,.88);">Select a customer thread to view messages and reply.</div>
+                </div>
+                <form class="owner-compose-bar" id="ownerChatComposeForm">
+                  <div class="owner-compose-row">
+                    <input id="ownerChatInput" name="message" type="text" autocomplete="off" placeholder="Write a reply as shop owner…" aria-label="Owner reply message" />
+                    <button class="send-button" type="submit" aria-label="Send reply">↑</button>
+                  </div>
+                  <div class="owner-compose-options">
+                    <label><input id="ownerSendWhatsappCheck" type="checkbox" checked /> Send via WhatsApp Cloud API (if configured)</label>
+                    <span id="ownerChatSyncHint">Synced live every 2s</span>
+                  </div>
+                </form>
+              </section>
             </div>
           </section>
 
@@ -452,6 +501,9 @@
                 <div class="simulator-disclaimer">Advancing the date in Warranty Lab automatically delivers due warranty alerts to matching customer profiles here.</div>
               </aside>
               <section class="simulator-chat">
+                <div class="simulator-paused-banner hidden" id="simulatorPausedBanner">
+                  <span><strong>Bot Paused — Owner Takeover</strong> <small>Auto-replies are paused while the shop owner handles this chat.</small></span>
+                </div>
                 <div class="simulator-messages demo-wallpaper" id="simulatorMessages" aria-live="polite">
                   <div class="date-divider"><span>Today</span></div>
                 </div>
@@ -639,6 +691,75 @@
           <label class="field"><span>Offer title</span><input name="title" maxlength="160" required placeholder="Free laptop cleaning with repair" /></label>
           <label class="field"><span>Description</span><textarea name="description" rows="4" maxlength="2000" required placeholder="Explain what the offer includes and any conditions."></textarea></label>
           <div class="modal-actions"><button class="button button-secondary" type="button" data-action="close-offer">Cancel</button><button class="button button-primary" type="submit">Save offer</button></div>
+        </form>
+      </div>
+    </div>
+
+    <div class="modal-backdrop hidden" id="crmBulkImportModal" role="dialog" aria-modal="true" aria-labelledby="crmBulkImportTitle">
+      <div class="modal-card crm-modal-wide">
+        <div class="modal-heading"><div><p class="eyebrow">VYAPAR DATA IMPORT</p><h2 id="crmBulkImportTitle">Bulk Vyapar Excel / CSV Import</h2></div><button class="icon-button" data-crm-close="crmBulkImportModal" aria-label="Close">×</button></div>
+        <p class="muted small-text">Download the sample CSV template, then upload your Vyapar `.xlsx` or `.csv` export directly to import customers, GST invoices, repairs, and warranties.</p>
+        <div class="crm-demo-row" style="margin:10px 0;">
+          <button class="button button-secondary button-small" type="button" id="crmDownloadTemplateBtn">⬇ Download Sample CSV Template</button>
+        </div>
+        <form id="crmBulkImportForm" class="settings-form">
+          <div class="crm-dropzone">
+            <label class="field"><span>Select Vyapar file (.xlsx or .csv)</span><input id="crmBulkFileInput" name="file" type="file" accept=".xlsx,.csv" required /></label>
+          </div>
+          <div id="crmBulkImportResult" class="muted small-text"></div>
+          <div class="modal-actions"><button class="button button-secondary" type="button" data-crm-close="crmBulkImportModal">Cancel</button><button class="button button-primary" type="submit">Upload &amp; Import Now</button></div>
+        </form>
+      </div>
+    </div>
+
+    <div class="modal-backdrop hidden" id="crmGstPdfModal" role="dialog" aria-modal="true" aria-labelledby="crmGstPdfTitle">
+      <div class="modal-card crm-modal-wide">
+        <div class="modal-heading"><div><p class="eyebrow">VYAPAR GST INVOICE</p><h2 id="crmGstPdfTitle">Attach Single GST PDF</h2></div><button class="icon-button" data-crm-close="crmGstPdfModal" aria-label="Close">×</button></div>
+        <div class="crm-demo-row">
+          <input id="crmGstPdfFileInput" type="file" accept=".pdf" style="font-size:10px;" />
+          <button class="button button-secondary button-small" type="button" id="crmParseGstPdfBtn">Parse PDF</button>
+          <button class="button button-secondary button-small" type="button" id="crmSampleSalePdfBtn">Demo Sale PDF</button>
+          <button class="button button-secondary button-small" type="button" id="crmSampleRepairPdfBtn">Demo Repair PDF</button>
+        </div>
+        <form id="crmGstPdfConfirmForm" class="settings-form">
+          <div class="form-grid">
+            <label class="field"><span>Customer Name</span><input name="customer_name" type="text" required /></label>
+            <label class="field"><span>Phone</span><input name="phone" type="tel" required /></label>
+            <label class="field"><span>Deal Type</span><select name="deal_type"><option value="sale">Sale (Laptop / Product)</option><option value="repair">Repair / Service</option></select></label>
+            <label class="field"><span>Invoice Number</span><input name="invoice_number" type="text" /></label>
+            <label class="field"><span>Invoice Date</span><input name="invoice_date" type="date" /></label>
+            <label class="field"><span>Item or Device Model</span><input name="item_or_device" type="text" required /></label>
+            <label class="field"><span>Subtotal (INR)</span><input name="subtotal" type="number" step="0.01" min="0" /></label>
+            <label class="field"><span>GST Amount (INR)</span><input name="gst_amount" type="number" step="0.01" min="0" /></label>
+            <label class="field"><span>Total Amount (INR)</span><input name="total_amount" type="number" step="0.01" min="0" required /></label>
+            <label class="field"><span>Warranty Months</span><input name="warranty_months" type="number" min="0" max="60" value="6" /></label>
+            <label class="field field-wide"><span>Notes</span><input name="notes" type="text" /></label>
+          </div>
+          <label style="display:flex;align-items:center;gap:7px;font-size:10px;color:#48586f;"><input type="checkbox" name="send_whatsapp" /> Notify customer via WhatsApp / Simulator inbox</label>
+          <div class="modal-actions"><button class="button button-secondary" type="button" data-crm-close="crmGstPdfModal">Cancel</button><button class="button button-primary" type="submit">Confirm &amp; Save Deal</button></div>
+        </form>
+      </div>
+    </div>
+
+    <div class="modal-backdrop hidden" id="crmTagRulesModal" role="dialog" aria-modal="true" aria-labelledby="crmTagRulesTitle">
+      <div class="modal-card">
+        <div class="modal-heading"><div><p class="eyebrow">AUTO-TAG THRESHOLDS</p><h2 id="crmTagRulesTitle">CRM Tag Rules Settings</h2></div><button class="icon-button" data-crm-close="crmTagRulesModal" aria-label="Close">×</button></div>
+        <form id="crmTagRulesForm" class="settings-form">
+          <label class="field"><span>Repeated customer min closed deals</span><input name="repeated_min_closed" type="number" min="1" max="100" required /></label>
+          <label class="field"><span>High Value repair minimum (INR)</span><input name="high_value_repair_min" type="number" min="0" step="100" required /></label>
+          <label class="field"><span>High Value purchase minimum (INR)</span><input name="high_value_buy_min" type="number" min="0" step="500" required /></label>
+          <div class="modal-actions"><button class="button button-secondary" type="button" data-crm-close="crmTagRulesModal">Cancel</button><button class="button button-primary" type="submit">Save Tag Rules</button></div>
+        </form>
+      </div>
+    </div>
+
+    <div class="modal-backdrop hidden" id="crmAddCustomerModal" role="dialog" aria-modal="true" aria-labelledby="crmAddCustomerTitle">
+      <div class="modal-card">
+        <div class="modal-heading"><div><p class="eyebrow">NEW CRM RECORD</p><h2 id="crmAddCustomerTitle">Add Customer</h2></div><button class="icon-button" data-crm-close="crmAddCustomerModal" aria-label="Close">×</button></div>
+        <form id="crmAddCustomerForm" class="settings-form">
+          <label class="field"><span>Phone number</span><input name="phone" type="tel" required maxlength="40" placeholder="+91 98765 43210" /></label>
+          <label class="field"><span>Customer name <small>(optional)</small></span><input name="customer_name" type="text" maxlength="120" placeholder="Full name" /></label>
+          <div class="modal-actions"><button class="button button-secondary" type="button" data-crm-close="crmAddCustomerModal">Cancel</button><button class="button button-primary" type="submit">Save Customer</button></div>
         </form>
       </div>
     </div>
