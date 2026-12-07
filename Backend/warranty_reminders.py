@@ -1,16 +1,27 @@
+import asyncio
 import base64
+from datetime import date, datetime, timedelta
 import json
 import logging
 import os
 import ssl
+from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
+from uuid import NAMESPACE_URL, uuid4, uuid5
+
+import psycopg2
+from psycopg2.extensions import connection as PgConnection
 
 from Backend.templates_service import render_template
+from Database.crm_stage_utils import canonical_whatsapp_phone
 from Database.warranty_service import (
     DEFAULT_WARRANTY_REMINDER_MILESTONES,
+    _get_db_url,
+    fetch_warranty_for_dashboard,
     get_due_warranty_reminders,
+    log_warranty_reminder_delivery,
     mark_reminder_sent,
 )
 
@@ -31,12 +42,15 @@ def build_warranty_message(
     device_model: str,
     days_remaining: int,
     warranty_expires_at: str,
+    *,
+    conn: Any | None = None,
 ) -> str:
     text, _ = build_warranty_message_with_buttons(
         customer_name,
         device_model,
         days_remaining,
         warranty_expires_at,
+        conn=conn,
     )
     return text
 
@@ -46,6 +60,8 @@ def build_warranty_message_with_buttons(
     device_model: str,
     days_remaining: int,
     warranty_expires_at: str,
+    *,
+    conn: Any | None = None,
 ) -> tuple[str, list[dict[str, str]]]:
     """Render the live warranty reminder (or day-0 expired) template and its buttons."""
     template_key = "warranty_expired" if days_remaining == 0 else "warranty_reminder"
@@ -57,6 +73,7 @@ def build_warranty_message_with_buttons(
             "days_remaining": days_remaining,
             "expiry": warranty_expires_at,
         },
+        conn=conn,
     )
 
 
@@ -85,11 +102,24 @@ def _twilio_whatsapp_address(phone_number: str) -> str:
     return f"whatsapp:+{digits}"
 
 
+def _append_twilio_button_hints(text: str, buttons: list[dict[str, str]] | None) -> str:
+    valid = [
+        str(btn.get("title") or "").strip()
+        for btn in (buttons or [])
+        if isinstance(btn, dict) and str(btn.get("title") or "").strip()
+    ][:3]
+    if not valid:
+        return text
+    options = " | ".join(valid)
+    return f"{text}\n\nQuick options: {options}"
+
+
 def send_twilio_whatsapp_message(
     phone_number: str,
     text: str,
     *,
     use_content_template: bool = True,
+    buttons: list[dict[str, str]] | None = None,
 ) -> str:
     account_sid = os.getenv("TWILIO_ACCOUNT_SID")
     auth_token = os.getenv("TWILIO_AUTH_TOKEN")
@@ -108,7 +138,7 @@ def send_twilio_whatsapp_message(
     if content_sid:
         fields["ContentSid"] = content_sid
     else:
-        fields["Body"] = text
+        fields["Body"] = _append_twilio_button_hints(text, buttons)
 
     credentials = base64.b64encode(
         f"{account_sid}:{auth_token}".encode("utf-8")
@@ -166,7 +196,14 @@ def send_whatsapp_message(
         provider if provider is not None else os.getenv("WHATSAPP_PROVIDER", "meta")
     ).strip().lower()
     if selected_provider == "twilio":
-        if use_content_template:
+        if buttons:
+            send_twilio_whatsapp_message(
+                phone_number,
+                text,
+                use_content_template=use_content_template,
+                buttons=buttons,
+            )
+        elif use_content_template:
             send_twilio_whatsapp_message(phone_number, text)
         else:
             send_twilio_whatsapp_message(
@@ -241,33 +278,128 @@ def send_whatsapp_message(
         return 200 <= resp.status < 300
 
 
-def run_warranty_reminder_check() -> int:
-    """Send reminders on the configured days before warranty expiry."""
-    due_users = get_due_warranty_reminders()
-    sent_count = 0
-    for user in due_users:
-        days = user["days_remaining"]
-        msg, buttons = build_warranty_message_with_buttons(
-            user["customer_name"],
-            user["device_model"],
-            days,
-            user["warranty_expires_at"],
-        )
-        warranty_provider = os.getenv("WARRANTY_REMINDER_PROVIDER")
-        sent = (
-            send_whatsapp_message(
-                user["phone_number"],
-                msg,
-                provider=warranty_provider,
-                buttons=buttons,
+def _append_warranty_inbox_message(
+    conn: PgConnection,
+    user: dict[str, object],
+    message: str,
+    buttons: list[dict[str, str]],
+) -> None:
+    canon = canonical_whatsapp_phone(str(user["phone_number"])) or str(user["phone_number"])
+    conversation_id = str(uuid5(NAMESPACE_URL, f"whatsapp:{canon}"))
+    with conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT state FROM agent_conversations WHERE conversation_id = %s;",
+                (conversation_id,),
             )
-            if warranty_provider
-            else send_whatsapp_message(user["phone_number"], msg, buttons=buttons)
-        )
-        if sent:
-            mark_reminder_sent(user["phone_number"], days)
-            sent_count += 1
+            row = cursor.fetchone()
+            state = (
+                dict(row[0])
+                if row and isinstance(row[0], dict)
+                else {"messages": [], "pending_appointment": None}
+            )
+            messages = list(state.get("messages") or [])
+            messages.append(
+                {
+                    "id": str(uuid4()),
+                    "role": "assistant",
+                    "content": message,
+                    "sender": "bot",
+                    "channel": "whatsapp",
+                    "timestamp": datetime.now().isoformat(),
+                    **({"buttons": buttons} if buttons else {}),
+                }
+            )
+            state["messages"] = messages
+            cursor.execute(
+                """
+                INSERT INTO agent_conversations (conversation_id, state)
+                VALUES (%s, %s::jsonb)
+                ON CONFLICT (conversation_id)
+                DO UPDATE SET state = EXCLUDED.state, updated_at = now();
+                """,
+                (conversation_id, json.dumps(state, ensure_ascii=False)),
+            )
+
+
+def run_warranty_reminder_check(target_date: date | None = None) -> int:
+    """Fetch near-warranty CRM invoices and send WhatsApp reminders on due milestones."""
+    due_users = get_due_warranty_reminders(target_date=target_date)
+    sent_count = 0
+    warranty_provider = os.getenv("WARRANTY_REMINDER_PROVIDER")
+    conn: PgConnection | None = None
+    try:
+        conn = psycopg2.connect(_get_db_url())
+    except Exception:
+        conn = None
+
+    try:
+        for user in due_users:
+            days = int(user["days_remaining"])
+            msg, buttons = build_warranty_message_with_buttons(
+                str(user["customer_name"]),
+                str(user["device_model"]),
+                days,
+                str(user["warranty_expires_at"]),
+                conn=conn if isinstance(conn, PgConnection) else None,
+            )
+            sent = (
+                send_whatsapp_message(
+                    str(user["phone_number"]),
+                    msg,
+                    provider=warranty_provider,
+                    buttons=buttons,
+                )
+                if warranty_provider
+                else send_whatsapp_message(str(user["phone_number"]), msg, buttons=buttons)
+            )
+            if sent:
+                invoice_id = user.get("invoice_id")
+                if invoice_id is not None:
+                    mark_reminder_sent(str(user["phone_number"]), days, invoice_id=int(invoice_id))
+                else:
+                    mark_reminder_sent(str(user["phone_number"]), days)
+                if isinstance(conn, PgConnection):
+                    log_warranty_reminder_delivery(
+                        conn,
+                        invoice_id=int(invoice_id) if invoice_id is not None else None,
+                        customer_id=int(user["customer_id"]) if user.get("customer_id") is not None else None,
+                        phone_number=str(user["phone_number"]),
+                        customer_name=str(user["customer_name"]),
+                        device_model=str(user["device_model"]),
+                        warranty_expires_at=str(user.get("warranty_expires_at") or ""),
+                        days_remaining=days,
+                        message=msg,
+                        buttons=buttons,
+                        delivery_status="sent",
+                        channel=warranty_provider or os.getenv("WHATSAPP_PROVIDER", "meta"),
+                    )
+                    _append_warranty_inbox_message(conn, user, msg, buttons)
+                sent_count += 1
+    finally:
+        if conn is not None and hasattr(conn, "close"):
+            conn.close()
     return sent_count
+
+
+def _seconds_until_next_run(hour: int = 9, minute: int = 0) -> float:
+    now = datetime.now()
+    next_run = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if next_run <= now:
+        next_run += timedelta(days=1)
+    return max(1.0, (next_run - now).total_seconds())
+
+
+async def run_daily_warranty_cron_loop(hour: int = 9, minute: int = 0) -> None:
+    """Background 9:00 AM daily cron loop that runs fetch_warranty_for_dashboard + sends due reminders."""
+    while True:
+        wait_seconds = _seconds_until_next_run(hour=hour, minute=minute)
+        await asyncio.sleep(wait_seconds)
+        try:
+            sent = await asyncio.to_thread(run_warranty_reminder_check)
+            logger.info("9:00 AM daily warranty cron completed. Reminders sent: %d", sent)
+        except Exception:
+            logger.exception("Daily warranty reminder cron failed.")
 
 
 if __name__ == "__main__":

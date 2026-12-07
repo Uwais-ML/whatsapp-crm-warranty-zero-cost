@@ -36,34 +36,50 @@ def _format_messages(raw_messages: Any) -> list[dict[str, Any]]:
 
 def _load_customer_map(conn: Any) -> dict[str, dict[str, Any]]:
     by_conv: dict[str, dict[str, Any]] = {}
-    warranties: dict[str, dict[str, Any]] = {}
     with conn.cursor() as cursor:
-        cursor.execute("SELECT phone_number, customer_name, device_model, warranty_expires_at FROM user_warranties;")
-        for phone_num, cust_name, dev_model, exp_at in cursor.fetchall():
-            warranties[_conv_id_for_phone(phone_num)] = {
-                "phone": phone_num, "customer_name": cust_name, "device_model": dev_model,
-                "warranty_expires_at": exp_at.isoformat() if exp_at else None,
-            }
-        cursor.execute("SELECT id, phone, normalized_phone, customer_name, sales_stage, repair_stage, bot_auto_reply, updated_at FROM customers;")
-        for cid_row, phone, norm_phone, name, s_stage, r_stage, auto_reply, upd_at in cursor.fetchall():
+        cursor.execute(
+            """
+            SELECT c.id, c.phone, c.normalized_phone, c.customer_name,
+                   c.sales_stage, c.repair_stage, c.bot_auto_reply, c.updated_at,
+                   inv.item_name, inv.warranty_expires_at,
+                   rep.device_model, rep.warranty_expires_at
+            FROM customers AS c
+            LEFT JOIN LATERAL (
+                SELECT item_name, warranty_expires_at
+                FROM crm_invoices
+                WHERE customer_id = c.id
+                ORDER BY warranty_expires_at DESC NULLS LAST, invoice_date DESC, id DESC
+                LIMIT 1
+            ) inv ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT device_model, warranty_expires_at
+                FROM crm_repairs
+                WHERE customer_id = c.id
+                ORDER BY repaired_at DESC, id DESC
+                LIMIT 1
+            ) rep ON TRUE;
+            """
+        )
+        for row in cursor.fetchall():
+            cid_row, phone, norm_phone, name, s_stage, r_stage, auto_reply, upd_at = row[:8]
+            inv_item = row[8] if len(row) > 8 else None
+            inv_exp = row[9] if len(row) > 9 else None
+            rep_dev = row[10] if len(row) > 10 else None
+            rep_exp = row[11] if len(row) > 11 else None
             conv_id = _conv_id_for_phone(phone or norm_phone or "")
-            w = warranties.get(conv_id, {})
+            exp_val = inv_exp or rep_exp
             by_conv[conv_id] = {
-                "customer_id": cid_row, "phone": phone,
+                "customer_id": cid_row,
+                "phone": phone,
                 "canonical_phone": canonical_whatsapp_phone(phone or norm_phone or ""),
-                "customer_name": name or w.get("customer_name") or phone,
-                "sales_stage": s_stage or "none", "repair_stage": r_stage or "none",
+                "customer_name": name or phone,
+                "sales_stage": s_stage or "none",
+                "repair_stage": r_stage or "none",
                 "bot_auto_reply": True if auto_reply is None else bool(auto_reply),
-                "updated_at": upd_at, "device_model": w.get("device_model"),
-                "warranty_expires_at": w.get("warranty_expires_at"),
+                "updated_at": upd_at,
+                "device_model": inv_item or rep_dev,
+                "warranty_expires_at": exp_val.isoformat() if hasattr(exp_val, "isoformat") else exp_val,
             }
-    for conv_id, w in warranties.items():
-        by_conv.setdefault(conv_id, {
-            "customer_id": None, "phone": w["phone"], "canonical_phone": canonical_whatsapp_phone(w["phone"]),
-            "customer_name": w["customer_name"] or w["phone"], "sales_stage": "none", "repair_stage": "none",
-            "bot_auto_reply": True, "updated_at": None, "device_model": w.get("device_model"),
-            "warranty_expires_at": w.get("warranty_expires_at"),
-        })
     return by_conv
 
 

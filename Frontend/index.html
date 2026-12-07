@@ -51,6 +51,7 @@
           </button>
           <button class="nav-item" data-page="appointments">
             <span class="nav-icon">▣</span><span>Appointments</span>
+            <span class="nav-count" id="navAppointmentsCount">0</span>
           </button>
           <div class="sidebar-label sidebar-label-spaced">CUSTOMER TOOLS</div>
           <button class="nav-item" data-page="crm">
@@ -163,7 +164,7 @@
                     <span class="quick-icon blue-icon">＋</span><span><strong>Update offers</strong><small>Add or edit promotions</small></span><b>→</b>
                   </button>
                   <button class="quick-action" data-page="business">
-                    <span class="quick-icon green-icon">◷</span><span><strong>Set shop hours</strong><small>Keep the bot up to date</small></span><b>→</b>
+                    <span class="quick-icon green-icon">◷</span><span><strong>Set today’s hours</strong><small>Keep today’s shop status updated</small></span><b>→</b>
                   </button>
                   <button class="quick-action" data-page="appointments">
                     <span class="quick-icon violet-icon">▣</span><span><strong>Request a booking</strong><small>Submit an appointment request</small></span><b>→</b>
@@ -182,7 +183,7 @@
             <article class="panel schedule-panel">
               <div class="panel-heading">
                 <div><p class="eyebrow">OPENING HOURS</p><h2>This week</h2></div>
-                <button class="text-button" data-page="business">Edit schedule <span>→</span></button>
+                <button class="text-button" data-page="business">Manage today’s info <span>→</span></button>
               </div>
               <div class="week-strip" id="weekStrip"><div class="empty-inline">Loading weekly schedule…</div></div>
             </article>
@@ -223,6 +224,13 @@
               <div><p class="eyebrow">CONNECTED TO YOUR PUBLIC BOT</p><h1>Business manager</h1><p class="page-subtitle">Manage the live information customers can get from your bot.</p></div>
               <button class="button button-secondary" data-action="refresh">↻ Refresh data</button>
             </div>
+            <div id="businessPendingAppointmentsAlert" class="notice-card hidden" style="margin-bottom: 16px; border-color: #f59e0b; background: #fffbeb;">
+              <span class="notice-icon" style="background: #f59e0b; color: #fff;">!</span>
+              <div style="flex: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;">
+                <p id="businessPendingAppointmentsText" style="margin: 0;"></p>
+                <button class="button button-primary button-small" type="button" data-page="appointments">Review &amp; Confirm →</button>
+              </div>
+            </div>
             <div class="business-layout">
               <div class="business-main">
                 <article class="panel">
@@ -244,16 +252,6 @@
                     <label class="closed-today-toggle field-wide"><input id="todayClosed" type="checkbox" /><span><strong>Closed today</strong><small>Mark the shop closed for this date.</small></span></label>
                     <label class="field field-wide"><span>Notes for customers</span><textarea id="todayNotes" name="notes" rows="3" placeholder="For example: Walk-ins welcome. Please call before visiting."></textarea></label>
                     <div class="form-footer field-wide"><span class="muted small-text">Both opening and closing times are required if you enter either one.</span><button class="button button-primary" type="submit">Save today’s info</button></div>
-                  </form>
-                </article>
-
-                <article class="panel">
-                  <div class="panel-heading">
-                    <div><p class="eyebrow">REPEATS WEEKLY</p><h2>Working hours</h2><p class="muted small-text">Choose each day’s hours or mark the shop closed.</p></div>
-                  </div>
-                  <form id="hoursForm">
-                    <div class="hours-editor" id="hoursEditor"></div>
-                    <div class="form-footer"><span class="muted small-text">These hours are shared by the customer bot.</span><button class="button button-primary" type="submit">Save weekly hours</button></div>
                   </form>
                 </article>
               </div>
@@ -294,20 +292,18 @@
                   <label class="field field-wide"><span>Describe the issue</span><textarea name="issue" rows="4" maxlength="2000" required placeholder="Tell us what happened and what needs repair…"></textarea></label>
                   <div class="form-footer field-wide"><span class="muted small-text">Submitting sends a request, not a confirmed appointment.</span><button class="button button-primary" type="submit">Send appointment request</button></div>
                 </form>
+                <div class="confirmation-box" id="appointmentResult" aria-live="polite" style="margin-top: 14px;">
+                  <span class="result-symbol">✓</span><span>Your latest request will appear here after submission.</span>
+                </div>
               </article>
               <aside class="panel appointment-aside">
                 <div class="panel-heading">
-                  <div><p class="eyebrow">ADMIN INBOX</p><h2>Submitted requests</h2></div>
+                  <div><p class="eyebrow">ADMIN INBOX</p><h2>Submitted requests <span class="count-chip" id="appointmentsInboxCount">0</span></h2></div>
                   <button class="button button-ghost" id="refreshAppointmentsBtn" type="button">Refresh</button>
                 </div>
                 <div id="adminAppointmentsList" class="stack-list">
                   <p class="muted small-text">Configure Admin API token in Settings to view and confirm requests.</p>
                 </div>
-              </aside>
-                <div class="confirmation-box" id="appointmentResult" aria-live="polite">
-                  <span class="result-symbol">✓</span><span>Your latest request will appear here after submission.</span>
-                </div>
-                <div class="notice-card compact-notice"><span class="notice-icon">i</span><p>The current backend accepts new requests but does not yet provide an appointment inbox.</p></div>
               </aside>
             </div>
           </section>
@@ -355,18 +351,21 @@
 
           <section class="page" data-view="warranties">
             <div class="page-heading heading-with-action">
-              <div><p class="eyebrow">CUSTOMER WARRANTY SANDBOX</p><h1>Warranty reminder lab <span class="status-tag demo-tag">Manual Twilio tests</span></h1><p class="page-subtitle">Preview reminders by simulated date, then optionally send one selected preview to its warranty phone number.</p></div>
-              <button class="button button-secondary" data-action="refresh-warranties" type="button">↻ Refresh records</button>
+              <div><p class="eyebrow">UNIFIED CRM WARRANTY OVERVIEW</p><h1>Warranty reminder lab <span class="status-tag demo-tag">Demo + Live 9 AM Cron</span></h1><p class="page-subtitle">Read-only warranty overview synced from CRM purchases. Preview simulated days or monitor daily automated updates.</p></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="button button-secondary" data-action="run-warranty-daily" type="button">Run daily check now</button>
+                <button class="button button-secondary" data-action="refresh-warranties" type="button">↻ Refresh records</button>
+              </div>
             </div>
 
             <div class="notice-card warranty-safety-note">
               <span class="notice-icon">i</span>
-              <p><strong>Simulation does not send.</strong> Previewing or advancing dates never contacts WhatsApp or marks reminders sent. To send a real test, use <strong>Send this preview via Twilio</strong> on a due preview and confirm; it goes only to that warranty's phone number.</p>
+              <p><strong>Demo preview vs. live 9:00 AM schedule.</strong> All warranty records come directly from Customer CRM purchases. <strong>Preview this day</strong> is demo-only (delivers to Bot Simulator inboxes and logs previews). In production, the 9:00 AM daily job runs automatically and sends due WhatsApp reminders.</p>
             </div>
 
             <article class="panel warranty-simulation-controls">
               <div>
-                <p class="eyebrow">SIMULATED CALENDAR</p>
+                <p class="eyebrow">DEMO SIMULATED CALENDAR</p>
                 <label class="field" for="warrantySimulationDate"><span>Current simulated date</span><input id="warrantySimulationDate" type="date" /></label>
               </div>
               <div class="warranty-simulation-actions">
@@ -374,29 +373,25 @@
                 <button class="button button-primary" data-action="advance-warranty-day" type="button">Advance one day →</button>
                 <button class="text-button" data-action="reset-warranty-simulation" type="button">Reset simulation</button>
               </div>
-              <p class="muted small-text field-wide" id="warrantySimulationStatus">Set up customers and a reminder schedule, then preview or advance a day.</p>
+              <p class="muted small-text field-wide" id="warrantySimulationStatus">Manage customer laptop purchases &amp; warranty dates in Customer CRM, then preview or advance a day here.</p>
             </article>
 
             <div class="warranty-setup-grid">
               <article class="panel">
                 <div class="panel-heading">
-                  <div><p class="eyebrow">CUSTOMER RECORD</p><h2>Add or update a warranty</h2><p class="muted small-text">Phone number identifies a customer record.</p></div>
+                  <div><p class="eyebrow">FETCH WARRANTY DASHBOARD</p><h2>Near warranty expiry <span class="count-chip" id="warrantyNearExpiryCount">0</span></h2><p class="muted small-text">Invoices within the active reminder window (0–<span id="warrantyWindowDays">10</span> days).</p></div>
                 </div>
-                <form id="warrantyForm" class="form-grid">
-                  <label class="field"><span>Customer name</span><input name="customer_name" type="text" maxlength="120" required placeholder="Full name" /></label>
-                  <label class="field"><span>Phone number</span><input name="phone_number" type="tel" maxlength="40" required placeholder="Country code + number" /></label>
-                  <label class="field"><span>Device model</span><input name="device_model" type="text" maxlength="160" required placeholder="e.g. ThinkPad T14" /></label>
-                  <label class="field"><span>Warranty expiry date</span><input name="warranty_expires_at" type="date" required /></label>
-                  <div class="form-footer field-wide">
-                    <span class="muted small-text" id="warrantyFormStatus">Use the same phone number to update an existing record.</span>
-                    <button class="button button-primary" type="submit">Save warranty</button>
-                  </div>
-                </form>
+                <div class="warranty-table-wrap">
+                  <table class="warranty-table" style="min-width:0;">
+                    <thead><tr><th>Customer</th><th>Device / Invoice</th><th>Expires</th><th>Days left</th><th>Status</th></tr></thead>
+                    <tbody id="warrantyNearExpiryBody"><tr><td colspan="5" class="empty-inline">Connect the admin API to load near-warranty invoices.</td></tr></tbody>
+                  </table>
+                </div>
               </article>
 
               <article class="panel">
                 <div class="panel-heading">
-                  <div><p class="eyebrow">REMINDER SCHEDULE</p><h2>Days before expiry</h2><p class="muted small-text">Shared by all customers and used by the reminder job.</p></div>
+                  <div><p class="eyebrow">REMINDER SCHEDULE</p><h2>Days before expiry</h2><p class="muted small-text">Shared by all CRM invoices and used by the 9:00 AM job.</p></div>
                 </div>
                 <form id="warrantyScheduleForm" class="warranty-schedule-form">
                   <label class="field"><span>Reminder days</span><input id="warrantyReminderDays" type="text" required placeholder="10, 7, 4, 1" /></label>
@@ -408,11 +403,11 @@
 
             <article class="panel warranty-records-panel">
               <div class="panel-heading">
-                <div><p class="eyebrow">ALL CUSTOMERS</p><h2>Warranty records <span class="count-chip" id="warrantyRecordCount">0</span></h2></div>
+                <div><p class="eyebrow">UNIFIED CRM PURCHASES</p><h2>All warranty records <span class="count-chip" id="warrantyRecordCount">0</span></h2></div>
               </div>
               <div class="warranty-table-wrap">
                 <table class="warranty-table">
-                  <thead><tr><th>Customer</th><th>Device</th><th>Expires</th><th>Days left</th><th>Next reminder</th><th></th></tr></thead>
+                  <thead><tr><th>Customer</th><th>Device / Invoice</th><th>Expires</th><th>Days left</th><th>Next reminder</th><th>Last sent</th></tr></thead>
                   <tbody id="warrantyRecordsBody"><tr><td colspan="6" class="empty-inline">Connect the admin API to load warranty records.</td></tr></tbody>
                 </table>
               </div>
@@ -420,7 +415,16 @@
 
             <article class="panel warranty-log-panel">
               <div class="panel-heading">
-                <div><p class="eyebrow">SIMULATED MESSAGE LOG</p><h2>What would be sent</h2><p class="muted small-text">Each preview is tied to the simulated date shown above.</p></div>
+                <div><p class="eyebrow">OWNER DELIVERY LOG</p><h2>Sent &amp; delivered warranty messages <span class="count-chip" id="warrantySentLogsCount">0</span></h2><p class="muted small-text">Live WhatsApp reminders and simulator deliveries recorded by the system.</p></div>
+              </div>
+              <div id="warrantySentLogsList" class="warranty-simulation-log">
+                <div class="empty-state">No warranty messages recorded yet.</div>
+              </div>
+            </article>
+
+            <article class="panel warranty-log-panel">
+              <div class="panel-heading">
+                <div><p class="eyebrow">SIMULATED MESSAGE PREVIEW</p><h2>What would be sent (Demo)</h2><p class="muted small-text">Each preview is tied to the simulated date shown above.</p></div>
               </div>
               <div id="warrantySimulationLog" class="warranty-simulation-log">
                 <div class="empty-state">No simulated days yet. Preview a date or advance the calendar.</div>
@@ -634,6 +638,16 @@
                     <span>Message text for this broadcast</span>
                     <textarea id="broadcastCustomBody" rows="3" maxlength="2000" placeholder="Message body…"></textarea>
                   </label>
+
+                  <div class="buttons-editor-wrap">
+                    <div class="buttons-editor-head">
+                      <span class="small-text"><strong>Interactive buttons sent with broadcast</strong> <span class="muted">(up to 3)</span></span>
+                      <button class="small-action" type="button" id="addBroadcastButtonBtn">＋ Add button</button>
+                    </div>
+                    <div id="broadcastButtonsPreview" class="template-buttons-editor">
+                      <p class="muted small-text" style="margin:0;">Select a template to preview or customize its buttons.</p>
+                    </div>
+                  </div>
 
                   <div class="audience-picker-wrap">
                     <div class="audience-picker-head">

@@ -139,40 +139,20 @@ def stamp_exported_messages(
 
 
 def list_merged_simulator_customers(conn: Any) -> list[dict[str, Any]]:
-    """Merge CRM directory customers and user_warranties for the Bot Simulator dropdown."""
+    """Return unified CRM customers for the Bot Simulator dropdown."""
     sim_customers: dict[str, dict[str, Any]] = {}
-    with conn.cursor() as cursor:
-        cursor.execute(
-            "SELECT phone_number, customer_name, device_model, warranty_expires_at "
-            "FROM user_warranties ORDER BY customer_name ASC, phone_number ASC;"
-        )
-        for phone_num, cust_name, dev_model, exp_at in cursor.fetchall():
-            canon = canonical_whatsapp_phone(phone_num) or phone_num
-            cid = str(uuid5(NAMESPACE_URL, f"whatsapp:{canon}"))
-            sim_customers[cid] = {
-                "phone_number": phone_num,
-                "canonical_phone": canon,
-                "customer_name": cust_name or phone_num,
-                "device_model": dev_model or "Laptop",
-                "warranty_expires_at": exp_at.isoformat() if exp_at else None,
-                "conversation_id": cid,
-                "sales_stage": "none",
-                "repair_stage": "none",
-                "bot_auto_reply": True,
-            }
     directory = list_crm_directory(conn)
     for cust in directory.get("customers", []):
         phone = cust.get("phone") or cust.get("canonical_phone") or ""
         canon = cust.get("canonical_phone") or canonical_whatsapp_phone(phone) or phone
         cid = cust.get("conversation_id") or str(uuid5(NAMESPACE_URL, f"whatsapp:{canon}"))
-        existing = sim_customers.get(cid, {})
         sim_customers[cid] = {
             "customer_id": cust.get("id"),
-            "phone_number": phone or existing.get("phone_number") or canon,
+            "phone_number": phone or canon,
             "canonical_phone": canon,
-            "customer_name": cust.get("customer_name") or existing.get("customer_name") or phone,
-            "device_model": cust.get("device_model") or existing.get("device_model") or "Laptop",
-            "warranty_expires_at": cust.get("warranty_expires_at") or existing.get("warranty_expires_at"),
+            "customer_name": cust.get("customer_name") or phone,
+            "device_model": cust.get("device_model") or "Laptop",
+            "warranty_expires_at": cust.get("warranty_expires_at"),
             "conversation_id": cid,
             "sales_stage": cust.get("sales_stage", "none"),
             "repair_stage": cust.get("repair_stage", "none"),

@@ -157,6 +157,7 @@ function initCrmController() {
       const endpointMap = { invoice: "invoices", repair: "repairs", visit: "visits", referral: "referrals" };
       const raw = Object.fromEntries(new FormData(inlineForm).entries());
       ["total_amount", "amount", "warranty_months"].forEach((k) => { if (raw[k] !== undefined) raw[k] = Number(raw[k] || 0); });
+      if (raw.warranty_expires_at === "") delete raw.warranty_expires_at;
       try {
         await adminFetch(`/admin/crm/customers/${state.selectedId}/${endpointMap[inlineForm.dataset.crmInlineForm]}`, {
           method: "POST", body: JSON.stringify(raw),

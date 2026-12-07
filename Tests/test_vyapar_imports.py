@@ -129,7 +129,6 @@ def test_import_vyapar_rows_writes_crm_and_warranties():
     sqls = [q for q, _ in conn.cur.queries]
     assert any("insert into crm_invoices" in q for q in sqls)
     assert any("insert into crm_repairs" in q for q in sqls)
-    assert any("insert into user_warranties" in q for q in sqls)
     assert any("insert into crm_visits" in q for q in sqls)
 
 

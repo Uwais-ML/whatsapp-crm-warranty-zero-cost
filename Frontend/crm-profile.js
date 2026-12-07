@@ -47,6 +47,7 @@ function renderPurchasesTab(profile) {
     <label class="field"><span>Date</span><input name="invoice_date" type="date" /></label>
     <label class="field"><span>Total (INR)</span><input name="total_amount" type="number" min="0" step="0.01" required placeholder="25000" /></label>
     <label class="field"><span>Warranty (Months)</span><input name="warranty_months" type="number" min="0" max="60" value="6" /></label>
+    <label class="field"><span>Warranty Expiry (Optional)</span><input name="warranty_expires_at" type="date" /></label>
     <label class="field"><span>Notes</span><input name="notes" type="text" placeholder="GST invoice note" /></label>
     <div class="crm-quick-form-actions"><button class="button button-primary button-small" type="submit">＋ Add Purchase / Invoice</button></div>
   </form>`;
@@ -56,7 +57,7 @@ function renderPurchasesTab(profile) {
         <strong>${escapeHtml(inv.item_or_device || inv.item_name || "Purchase")} ${inv.invoice_number ? `· #${escapeHtml(inv.invoice_number)}` : ""}</strong>
         <span class="crm-card-value">${escapeHtml(formatInr(inv.total_amount || inv.amount))}</span>
       </div>
-      <div class="crm-record-meta">Date: ${escapeHtml(formatDateShort(inv.invoice_date || inv.created_at))} · GST: ${escapeHtml(formatInr(inv.gst_amount || 0))} · Warranty: ${escapeHtml(String(inv.warranty_months ?? 0))}m${inv.notes ? ` · ${escapeHtml(inv.notes)}` : ""}</div>
+      <div class="crm-record-meta">Date: ${escapeHtml(formatDateShort(inv.invoice_date || inv.created_at))} · GST: ${escapeHtml(formatInr(inv.gst_amount || 0))} · Warranty: ${escapeHtml(String(inv.warranty_months ?? 0))}m${inv.warranty_expires_at ? ` (Expires ${escapeHtml(formatDateShort(inv.warranty_expires_at))})` : ""}${inv.notes ? ` · ${escapeHtml(inv.notes)}` : ""}</div>
     </article>`).join("") : '<div class="empty-inline">No purchases or GST invoices logged yet.</div>';
   return `${form}<div class="crm-records-list">${rows}</div>`;
 }

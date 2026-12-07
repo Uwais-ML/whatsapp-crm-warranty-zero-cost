@@ -71,7 +71,10 @@ function initOwnerChat() {
     const messages = t.messages || [];
     msgsEl.innerHTML = messages.length ? messages.map((msg) => {
       const meta = senderMeta(msg);
-      return `<div class="owner-msg-bubble ${meta.cls}"><span class="owner-msg-sender">${meta.label}</span><span>${escapeHtml(msg.content || "")}</span><time>${escapeHtml(formatTimeShort(msg.timestamp))}</time></div>`;
+      const btns = Array.isArray(msg.buttons) && msg.buttons.length
+        ? `<div class="wa-quick-buttons">${msg.buttons.map((b) => `<span class="wa-quick-btn" style="cursor:default;">${escapeHtml(b.title || b.id || "")}</span>`).join("")}</div>`
+        : "";
+      return `<div class="owner-msg-bubble ${meta.cls}"><span class="owner-msg-sender">${meta.label}</span><span>${escapeHtml(msg.content || "")}</span>${btns}<time>${escapeHtml(formatTimeShort(msg.timestamp))}</time></div>`;
     }).join("") : '<div class="empty-state" style="margin:auto;background:rgba(255,255,255,.88);">No messages in this thread yet.</div>';
     msgsEl.scrollTop = msgsEl.scrollHeight;
   }

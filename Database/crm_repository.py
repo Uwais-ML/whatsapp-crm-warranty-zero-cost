@@ -65,15 +65,14 @@ def _fetch_customer_summaries(cursor: Any, settings: dict[str, Any], customer_id
                COALESCE(inv.purchases_total, 0), COALESCE(inv.closed_sales, 0), inv.last_inv, inv.latest_item, inv.latest_wty,
                COALESCE(rep.repairs_total, 0), COALESCE(rep.repairs_count, 0), COALESCE(rep.completed_repairs, 0),
                COALESCE(rep.in_progress_repairs, 0), rep.last_rep, rep.latest_dev, rep.latest_wty,
-               COALESCE(vis.visits_count, 0), vis.last_vis, COALESCE(rf.referrals_count, 0),
-               uw.phone_number, uw.device_model, uw.warranty_expires_at
+               COALESCE(vis.visits_count, 0), vis.last_vis, COALESCE(rf.referrals_count, 0)
         FROM customers c
         LEFT JOIN customers ref ON ref.id = c.referred_by_customer_id
         LEFT JOIN LATERAL (
             SELECT SUM(total_amount) FILTER (WHERE deal_type = 'sale') AS purchases_total,
                    COUNT(*) FILTER (WHERE deal_type = 'sale') AS closed_sales, MAX(invoice_date) AS last_inv,
                    (ARRAY_AGG(item_name ORDER BY invoice_date DESC, id DESC) FILTER (WHERE deal_type = 'sale'))[1] AS latest_item,
-                   (ARRAY_AGG(warranty_expires_at ORDER BY invoice_date DESC, id DESC) FILTER (WHERE warranty_expires_at IS NOT NULL))[1] AS latest_wty
+                   (ARRAY_AGG(warranty_expires_at ORDER BY warranty_expires_at DESC, id DESC) FILTER (WHERE warranty_expires_at IS NOT NULL))[1] AS latest_wty
             FROM crm_invoices WHERE customer_id = c.id
         ) inv ON TRUE
         LEFT JOIN LATERAL (
@@ -86,15 +85,6 @@ def _fetch_customer_summaries(cursor: Any, settings: dict[str, Any], customer_id
         ) rep ON TRUE
         LEFT JOIN LATERAL (SELECT COUNT(*) AS visits_count, MAX(visited_at) AS last_vis FROM crm_visits WHERE customer_id = c.id) vis ON TRUE
         LEFT JOIN LATERAL (SELECT COUNT(*) AS referrals_count FROM crm_referrals WHERE referrer_customer_id = c.id) rf ON TRUE
-        LEFT JOIN LATERAL (
-            SELECT phone_number, device_model, warranty_expires_at FROM user_warranties
-            WHERE customer_id = c.id OR phone_number IN (
-                c.normalized_phone, c.phone,
-                CASE WHEN length(c.normalized_phone)=10 THEN '91'||c.normalized_phone
-                     WHEN length(c.normalized_phone)=12 AND left(c.normalized_phone,2)='91' THEN substring(c.normalized_phone from 3)
-                     ELSE c.normalized_phone END
-            ) ORDER BY updated_at DESC LIMIT 1
-        ) uw ON TRUE
         {where_sql}
         ORDER BY c.updated_at DESC, c.id DESC;
         """,
@@ -113,20 +103,19 @@ def _fetch_customer_summaries(cursor: Any, settings: dict[str, Any], customer_id
     items: list[dict[str, Any]] = []
     for r in rows:
         cid, canon = int(r[0]), canonical_whatsapp_phone(r[2] or r[3])
-        chat_phone = canonical_whatsapp_phone(r[29]) or canon
         closed_sales, completed_repairs = int(r[15]), int(r[21])
         purchases_total, repairs_total = float(r[14]), float(r[19])
         last_vis = max((d for d in (r[8], r[27]) if d is not None), default=None) or max((d for d in (r[16], r[23]) if d is not None), default=None)
         items.append({
             "id": cid, "customer_name": r[1], "phone": r[2], "canonical_phone": canon,
-            "conversation_id": str(uuid5(NAMESPACE_URL, f"whatsapp:{chat_phone}")) if chat_phone else None,
+            "conversation_id": str(uuid5(NAMESPACE_URL, f"whatsapp:{canon}")) if canon else None,
             "source": r[4], "sales_stage": r[5], "repair_stage": r[6], "bot_auto_reply": bool(r[7]),
             "purchases_total": purchases_total, "repairs_total": repairs_total, "closed_sales": closed_sales,
             "closed_repairs": completed_repairs, "repairs_count": int(r[20]), "completed_repairs": completed_repairs,
             "in_progress_repairs": int(r[22]), "visits_count": int(r[26]), "referrals_count": int(r[28]),
             "referred_by": {"id": int(r[11]), "customer_name": r[12], "phone": r[13]} if r[11] else None,
-            "last_visited": _iso(last_vis), "device_model": r[30] or r[17] or r[24],
-            "warranty_expires_at": _iso(r[31] or r[18] or r[25]),
+            "last_visited": _iso(last_vis), "device_model": r[17] or r[24],
+            "warranty_expires_at": _iso(r[18] or r[25]),
             "tags": compute_effective_tags(cursor, cid, closed_sales + completed_repairs, purchases_total, repairs_total, settings, preloaded_rows=tags_by_cid.get(cid, [])),
             "created_at": _iso(r[9]), "updated_at": _iso(r[10]),
         })
@@ -187,10 +176,21 @@ def record_crm_lead(conn: Any, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def sync_warranty_to_crm(conn: Any, phone_number: str, customer_name: str | None, device_model: str | None, warranty_expires_at: date | str | None) -> int:
-    """Ensure a Warranty Lab customer exists in CRM and link user_warranties.customer_id."""
-    variants = phone_lookup_variants(phone_number)
+    """Ensure a warranty record is stored in unified CRM (customers + crm_invoices)."""
     with conn:
         with conn.cursor() as cursor:
             cid = upsert_crm_customer(cursor, phone_number, customer_name, source="warranty_lab")
-            cursor.execute("UPDATE user_warranties SET customer_id = %s WHERE phone_number = ANY(%s);", (cid, variants or [phone_number]))
+            if warranty_expires_at is not None:
+                exp = warranty_expires_at if isinstance(warranty_expires_at, date) else date.fromisoformat(str(warranty_expires_at)[:10])
+                cursor.execute(
+                    "SELECT id FROM crm_invoices WHERE customer_id = %s AND warranty_expires_at = %s LIMIT 1;",
+                    (cid, exp),
+                )
+                if cursor.fetchone() is None:
+                    cursor.execute(
+                        "INSERT INTO crm_invoices (customer_id, invoice_number, invoice_date, deal_type, item_name, warranty_months, warranty_expires_at, source) "
+                        "VALUES (%s, '', CURRENT_DATE, 'sale', %s, 6, %s, 'warranty_lab');",
+                        (cid, (device_model or "Laptop").strip() or "Laptop", exp),
+                    )
+                    recompute_customer_stages(cursor, cid)
     return cid

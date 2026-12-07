@@ -1,0 +1,189 @@
+[
+  {
+    "key": "c1",
+    "name": "Rohan Deshmukh",
+    "phone": "9820451234",
+    "source": "whatsapp_bot",
+    "last_visited": "2026-11-28",
+    "referred_by_key": "c4",
+    "invoices": [
+      {
+        "invoice_number": "VY-2026-412",
+        "invoice_date": "2026-09-14",
+        "item_name": "Lenovo IdeaPad Slim 3 (i5 12th Gen / 8GB / 512GB)",
+        "device_model": "Lenovo IdeaPad Slim 3",
+        "amount": 38500,
+        "warranty_months": 6
+      },
+      {
+        "invoice_number": "VY-2026-508",
+        "invoice_date": "2026-11-28",
+        "item_name": "Logitech Wireless Mouse + Laptop Sleeve",
+        "device_model": "Lenovo IdeaPad Slim 3",
+        "amount": 1500,
+        "warranty_months": 0
+      },
+      {
+        "invoice_number": "VY-2026-519",
+        "invoice_date": "2026-12-01",
+        "item_name": "Dell Latitude 5420 (i5 11th Gen / 16GB / 512GB)",
+        "device_model": "Dell Latitude 5420",
+        "amount": 32500,
+        "warranty_months": 6
+      }
+    ],
+    "repairs": [
+      {
+        "invoice_number": "RPR-1042",
+        "repaired_at": "2026-10-05",
+        "device_model": "Dell Inspiron 15 (Old)",
+        "issue": "Battery replacement & thermal paste service",
+        "status": "completed",
+        "amount": 2800
+      },
+      {
+        "invoice_number": "RPR-1089",
+        "repaired_at": "2026-11-28",
+        "device_model": "Lenovo IdeaPad Slim 3",
+        "issue": "Hinge tightening & keyboard check",
+        "status": "in_progress",
+        "amount": 650
+      }
+    ],
+    "visits": [
+      { "visited_at": "2026-11-28", "purpose": "Accessory Pickup & Hinge Servicing" },
+      { "visited_at": "2026-10-05", "purpose": "Old Laptop Battery Replacement" },
+      { "visited_at": "2026-09-14", "purpose": "New Laptop Purchase (Lenovo IdeaPad)" }
+    ]
+  },
+  {
+    "key": "c2",
+    "name": "Priya Nair",
+    "phone": "9819234567",
+    "source": "whatsapp_bot",
+    "last_visited": "2026-11-21",
+    "referred_by_key": "c1",
+    "invoices": [
+      {
+        "invoice_number": "VY-2026-491",
+        "invoice_date": "2026-11-21",
+        "item_name": "Apple MacBook Air M1 (8GB / 256GB)",
+        "device_model": "Apple MacBook Air M1",
+        "amount": 64500,
+        "warranty_months": 6
+      }
+    ],
+    "repairs": [],
+    "visits": [
+      { "visited_at": "2026-11-21", "purpose": "MacBook Air M1 Purchase" }
+    ]
+  },
+  {
+    "key": "c3",
+    "name": "Vikram Kulkarni",
+    "phone": "9765412890",
+    "source": "vyapar",
+    "last_visited": "2026-11-19",
+    "referred_by_key": "c1",
+    "invoices": [
+      {
+        "invoice_number": "VY-2026-475",
+        "invoice_date": "2026-10-10",
+        "item_name": "HP Pavilion 14 (Ryzen 5 / 16GB / 512GB)",
+        "device_model": "HP Pavilion 14",
+        "amount": 52000,
+        "warranty_months": 6
+      }
+    ],
+    "repairs": [
+      {
+        "invoice_number": "RPR-1071",
+        "repaired_at": "2026-11-19",
+        "device_model": "HP Pavilion 14",
+        "issue": "Windows 11 Driver & SSD Health Check",
+        "status": "completed",
+        "amount": 500
+      }
+    ],
+    "visits": [
+      { "visited_at": "2026-11-19", "purpose": "Software Diagnostics" },
+      { "visited_at": "2026-10-10", "purpose": "New Laptop Purchase" }
+    ]
+  },
+  {
+    "key": "c4",
+    "name": "Amit Sharma",
+    "phone": "9820112233",
+    "source": "vyapar",
+    "last_visited": "2026-11-15",
+    "referred_by_key": null,
+    "invoices": [
+      {
+        "invoice_number": "VY-2026-310",
+        "invoice_date": "2026-06-12",
+        "item_name": "ASUS ROG Strix G15 (RTX 3050 / 16GB)",
+        "device_model": "ASUS ROG Strix G15",
+        "amount": 88000,
+        "warranty_months": 18
+      }
+    ],
+    "repairs": [
+      {
+        "invoice_number": "RPR-1015",
+        "repaired_at": "2026-11-15",
+        "device_model": "ASUS ROG Strix G15",
+        "issue": "Fan cleaning & thermal repasting",
+        "status": "completed",
+        "amount": 1200
+      }
+    ],
+    "visits": [
+      { "visited_at": "2026-11-15", "purpose": "Annual Cooling Service" },
+      { "visited_at": "2026-06-12", "purpose": "Gaming Laptop Purchase" }
+    ]
+  },
+  {
+    "key": "c5",
+    "name": "Sneha Patil",
+    "phone": "9892345611",
+    "source": "whatsapp_bot",
+    "last_visited": "2026-11-25",
+    "referred_by_key": "c1",
+    "invoices": [
+      {
+        "invoice_number": "VY-2026-501",
+        "invoice_date": "2026-11-25",
+        "item_name": "Acer Aspire Lite (i3 12th Gen / 8GB / 512GB)",
+        "device_model": "Acer Aspire Lite",
+        "amount": 34500,
+        "warranty_months": 6
+      }
+    ],
+    "repairs": [],
+    "visits": [
+      { "visited_at": "2026-11-25", "purpose": "Student Laptop Purchase" }
+    ]
+  },
+  {
+    "key": "c6",
+    "name": "Karan Mehta",
+    "phone": "9930876543",
+    "source": "whatsapp_bot",
+    "last_visited": "2026-11-30",
+    "referred_by_key": "c3",
+    "invoices": [],
+    "repairs": [
+      {
+        "invoice_number": "RPR-1095",
+        "repaired_at": "2026-11-30",
+        "device_model": "Dell Latitude 5420",
+        "issue": "Broken display panel replacement",
+        "status": "in_progress",
+        "amount": 4800
+      }
+    ],
+    "visits": [
+      { "visited_at": "2026-11-30", "purpose": "Laptop Screen Drop-off" }
+    ]
+  }
+]

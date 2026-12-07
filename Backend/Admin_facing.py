@@ -1,5 +1,8 @@
+import asyncio
+from contextlib import asynccontextmanager
 import json
 from datetime import date, time
+import os
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
@@ -19,8 +22,22 @@ from Backend.admin_warranties import router as warranties_router
 from Backend.auth import require_admin
 from Backend.cors import configure_frontend_cors
 from Backend.database import get_db_connection
+from Backend.warranty_reminders import run_daily_warranty_cron_loop
 
-app = FastAPI(title="Laptop Repair Admin API")
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    task = None
+    if os.getenv("DISABLE_WARRANTY_CRON") != "1":
+        task = asyncio.create_task(run_daily_warranty_cron_loop(hour=9, minute=0))
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+
+
+app = FastAPI(title="Laptop Repair Admin API", lifespan=_lifespan)
 configure_frontend_cors(app)
 app.include_router(appointments_router)
 app.include_router(broadcasts_router)

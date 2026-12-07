@@ -1,5 +1,8 @@
 const state = {
   warranties: [],
+  nearExpiry: [],
+  sentLogs: [],
+  windowDays: 10,
   reminderDays: [10, 7, 4, 1],
   simulationDate: localStorage.getItem("repairWarrantySimulationDate") || todayInputValue(),
   simulationLog: [],
@@ -81,10 +84,39 @@ function nextWarrantyMilestone(daysRemaining) {
   return wait === 0 ? `Due today (${next}d)` : `In ${wait}d (${next}d before expiry)`;
 }
 
+function renderNearExpiryDashboard() {
+  const body = $("#warrantyNearExpiryBody");
+  const countEl = $("#warrantyNearExpiryCount");
+  const winEl = $("#warrantyWindowDays");
+  if (winEl) winEl.textContent = String(state.windowDays || 10);
+  if (!body) return;
+  if (!state.nearExpiry.length) {
+    body.innerHTML = '<tr><td colspan="5" class="empty-inline">No CRM invoices are within the near-warranty window for this date.</td></tr>';
+    if (countEl) countEl.textContent = "0";
+    return;
+  }
+  if (countEl) countEl.textContent = String(state.nearExpiry.length);
+  body.innerHTML = state.nearExpiry.map((item) => {
+    const badge = item.already_sent
+      ? `<span class="status-tag neutral-tag">Sent (${item.last_reminded_milestone}d)</span>`
+      : item.is_milestone
+        ? '<span class="status-tag demo-tag">Due today</span>'
+        : '<span class="status-tag neutral-tag">Upcoming</span>';
+    const invLabel = item.invoice_number ? ` · #${escapeHtml(item.invoice_number)}` : "";
+    return `<tr>
+      <td><strong>${escapeHtml(item.customer_name)}</strong><small>${escapeHtml(item.phone_number)}</small></td>
+      <td>${escapeHtml(item.device_model)}${invLabel}</td>
+      <td>${escapeHtml(item.warranty_expires_at)}</td>
+      <td><span class="warranty-days warranty-days-soon">${item.days_remaining}d</span></td>
+      <td>${badge}</td>
+    </tr>`;
+  }).join("");
+}
+
 function renderWarrantyRecords() {
   const body = $("#warrantyRecordsBody");
   if (!state.warranties.length) {
-    body.innerHTML = '<tr><td colspan="6" class="empty-inline">No warranty records yet. Add the first customer above.</td></tr>';
+    body.innerHTML = '<tr><td colspan="6" class="empty-inline">No CRM warranty records yet. Add a purchase with warranty in Customer CRM.</td></tr>';
     $("#warrantyRecordCount").textContent = "0";
     return;
   }
@@ -97,14 +129,44 @@ function renderWarrantyRecords() {
     const remainingLabel = daysRemaining < 0
       ? `${Math.abs(daysRemaining)}d overdue`
       : `${daysRemaining}d`;
+    const invLabel = warranty.invoice_number ? `<small>#${escapeHtml(warranty.invoice_number)}</small>` : "";
+    const lastSent = warranty.last_reminded_milestone !== null && warranty.last_reminded_milestone !== undefined
+      ? `${warranty.last_reminded_milestone}d milestone`
+      : "Not sent yet";
     return `<tr>
       <td><strong>${escapeHtml(warranty.customer_name)}</strong><small>${escapeHtml(warranty.phone_number)}</small></td>
-      <td>${escapeHtml(warranty.device_model)}</td>
+      <td>${escapeHtml(warranty.device_model)}${invLabel}</td>
       <td>${escapeHtml(warranty.warranty_expires_at)}</td>
       <td><span class="warranty-days${daysRemaining <= 10 ? " warranty-days-soon" : ""}">${remainingLabel}</span></td>
       <td>${escapeHtml(nextWarrantyMilestone(daysRemaining))}</td>
-      <td><button class="small-action" type="button" data-action="edit-warranty" data-phone="${escapeHtml(warranty.phone_number)}">Edit</button></td>
+      <td>${escapeHtml(lastSent)}</td>
     </tr>`;
+  }).join("");
+}
+
+function renderSentWarrantyLogs() {
+  const container = $("#warrantySentLogsList");
+  const countEl = $("#warrantySentLogsCount");
+  if (!container) return;
+  if (countEl) countEl.textContent = String(state.sentLogs.length);
+  if (!state.sentLogs.length) {
+    container.innerHTML = '<div class="empty-state">No warranty messages recorded yet.</div>';
+    return;
+  }
+  container.innerHTML = state.sentLogs.map((log) => {
+    const when = log.sent_at ? new Date(log.sent_at).toLocaleString() : "";
+    const btns = Array.isArray(log.buttons) && log.buttons.length
+      ? `<div class="wa-quick-buttons" style="margin-top:6px;">${log.buttons.map((b) => `<span class="wa-quick-btn" style="cursor:default;">${escapeHtml(b.title || b.id || "")}</span>`).join("")}</div>`
+      : "";
+    return `<article class="warranty-message-preview">
+      <div class="warranty-message-heading">
+        <span><strong>${escapeHtml(log.customer_name)}</strong><small>${escapeHtml(log.phone_number)} · ${escapeHtml(log.device_model)}</small></span>
+        <span class="status-tag neutral-tag">${escapeHtml(log.channel || "whatsapp")} · ${escapeHtml(String(log.days_remaining))}d</span>
+      </div>
+      <p>${escapeHtml(log.message)}</p>
+      ${btns}
+      <small class="warranty-not-sent">${escapeHtml(log.delivery_status)}${when ? ` · ${escapeHtml(when)}` : ""}</small>
+    </article>`;
   }).join("");
 }
 
@@ -123,7 +185,7 @@ function renderSimulationLog() {
             ? "Expires today (0d)"
             : `${item.days_remaining}d before expiry`;
           const btns = Array.isArray(item.buttons) && item.buttons.length
-            ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">${item.buttons.map((b) => `<span class="status-tag neutral-tag">${escapeHtml(b.title)}</span>`).join("")}</div>`
+            ? `<div class="wa-quick-buttons" style="margin-top:6px;">${item.buttons.map((b) => `<span class="wa-quick-btn" style="cursor:default;">${escapeHtml(b.title)}</span>`).join("")}</div>`
             : "";
           return `
           <article class="warranty-message-preview">
@@ -148,26 +210,38 @@ function renderSimulationLog() {
 function renderWarrantyPortal() {
   $("#warrantySimulationDate").value = state.simulationDate;
   $("#warrantyReminderDays").value = state.reminderDays.join(", ");
+  renderNearExpiryDashboard();
   renderWarrantyRecords();
+  renderSentWarrantyLogs();
   renderSimulationLog();
 }
 
 async function loadWarrantyPortal(showMessage = false) {
   if (!sessionStorage.getItem("repairAdminToken")) {
     state.warranties = [];
-    $("#warrantyRecordsBody").innerHTML = '<tr><td colspan="6" class="empty-inline">Add the admin API token in Settings to manage warranty records.</td></tr>';
+    state.nearExpiry = [];
+    state.sentLogs = [];
+    $("#warrantyRecordsBody").innerHTML = '<tr><td colspan="6" class="empty-inline">Add the admin API token in Settings to view warranty records.</td></tr>';
+    if ($("#warrantyNearExpiryBody")) {
+      $("#warrantyNearExpiryBody").innerHTML = '<tr><td colspan="5" class="empty-inline">Add the admin API token in Settings to fetch near-warranty invoices.</td></tr>';
+    }
     $("#warrantyRecordCount").textContent = "0";
-    $("#warrantySimulationStatus").textContent = "Admin API token required to load records or run a preview.";
+    $("#warrantySimulationStatus").textContent = "Admin API token required to load CRM warranty records.";
+    renderSentWarrantyLogs();
     renderSimulationLog();
     return;
   }
   try {
-    const [warranties, schedule, simDateResp] = await Promise.all([
+    const [warranties, dashboard, schedule, simDateResp] = await Promise.all([
       adminRequest("/admin/warranties"),
+      adminRequest("/admin/warranties/dashboard"),
       adminRequest("/admin/warranties/schedule"),
       adminRequest("/admin/warranties/simulated-date"),
     ]);
-    state.warranties = warranties;
+    state.warranties = Array.isArray(warranties) ? warranties : [];
+    state.nearExpiry = dashboard?.records || [];
+    state.sentLogs = dashboard?.sent_logs || [];
+    state.windowDays = dashboard?.window_days || 10;
     state.reminderDays = schedule.reminder_days;
     if (simDateResp?.simulation_date) {
       state.simulationDate = simDateResp.simulation_date;
@@ -175,49 +249,13 @@ async function loadWarrantyPortal(showMessage = false) {
     }
     renderWarrantyPortal();
     $("#warrantySimulationStatus").textContent =
-      `Ready to preview. Schedule: ${state.reminderDays.join(", ")} days before expiry.`;
-    if (showMessage) showToast("Warranty records refreshed.");
+      `CRM warranty overview synced. Schedule: ${state.reminderDays.join(", ")} days before expiry (9:00 AM daily cron active).`;
+    if (showMessage) showToast("CRM warranty overview refreshed.");
   } catch (error) {
     $("#warrantyRecordsBody").innerHTML = `<tr><td colspan="6" class="empty-inline">Could not load warranty data: ${escapeHtml(error.message)}</td></tr>`;
-    $("#warrantySimulationStatus").textContent = "Could not load the warranty sandbox.";
+    $("#warrantySimulationStatus").textContent = "Could not load the warranty overview.";
     if (showMessage) showToast(error.message, "error");
   }
-}
-
-async function saveWarranty(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const submit = $('button[type="submit"]', form);
-  const payload = Object.fromEntries(new FormData(form).entries());
-  submit.disabled = true;
-  try {
-    await adminRequest("/admin/warranties", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-    form.reset();
-    $("#warrantyFormStatus").textContent = "Use the same phone number to update an existing record.";
-    submit.textContent = "Save warranty";
-    await loadWarrantyPortal();
-    showToast("Warranty saved. Message previews remain sandbox-only.");
-  } catch (error) {
-    showToast(error.message, "error");
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-function editWarranty(phoneNumber) {
-  const warranty = state.warranties.find((item) => item.phone_number === phoneNumber);
-  if (!warranty) return;
-  const form = $("#warrantyForm");
-  for (const [field, value] of Object.entries(warranty)) {
-    const input = form.elements.namedItem(field);
-    if (input) input.value = value || "";
-  }
-  $("#warrantyFormStatus").textContent = `Editing ${warranty.customer_name}. Save to update this record.`;
-  $('button[type="submit"]', form).textContent = "Update warranty";
-  form.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 async function saveReminderSchedule(event) {
@@ -242,7 +280,7 @@ async function saveReminderSchedule(event) {
       body: JSON.stringify({ reminder_days: values }),
     });
     state.reminderDays = result.reminder_days;
-    renderWarrantyPortal();
+    await loadWarrantyPortal();
     $("#warrantySimulationStatus").textContent =
       `Reminder schedule saved: ${state.reminderDays.join(", ")} days before expiry.`;
     showToast("Reminder schedule saved.");
@@ -276,6 +314,8 @@ async function previewWarrantyDay(simulationDate) {
       }),
     ]);
     state.simulationDate = result.simulation_date;
+    state.nearExpiry = result.near_expiry || [];
+    state.windowDays = result.window_days || state.windowDays;
     localStorage.setItem("repairWarrantySimulationDate", result.simulation_date);
     const previous = state.simulationLog.findIndex((day) => day.date === result.simulation_date);
     const day = {
@@ -287,11 +327,26 @@ async function previewWarrantyDay(simulationDate) {
     };
     if (previous >= 0) state.simulationLog[previous] = day;
     else state.simulationLog.push(day);
+
+    const logs = await adminRequest("/admin/warranties/logs");
+    state.sentLogs = Array.isArray(logs) ? logs : state.sentLogs;
     renderWarrantyPortal();
+    window.dispatchEvent(new CustomEvent("app:simulator-updated", { detail: { warrantyPreview: true } }));
+
     const inboxCount = delivery?.delivered_to_inboxes ?? 0;
     $("#warrantySimulationStatus").textContent = result.events.length
-      ? `System date set to ${result.simulation_date}. ${result.events.length} due reminder(s) (${inboxCount} newly delivered to Bot Simulator inboxes).`
-      : `System date set to ${result.simulation_date}. No warranty reminders due on this date.`;
+      ? `Fetched ${state.nearExpiry.length} near-expiry invoice(s) on ${result.simulation_date}. ${result.events.length} due reminder(s) (${inboxCount} newly delivered to Bot Simulator).`
+      : `Fetched ${state.nearExpiry.length} near-expiry invoice(s) on ${result.simulation_date}. No reminders due on this date.`;
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
+async function runDailyWarrantyCheck() {
+  try {
+    const res = await adminRequest("/admin/warranties/run-daily", { method: "POST" });
+    await loadWarrantyPortal();
+    showToast(`Daily check complete. WhatsApp reminders sent: ${res?.sent_count ?? 0}.`);
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -301,7 +356,7 @@ function resetSimulation() {
   state.simulationDate = todayInputValue();
   state.simulationLog = [];
   localStorage.setItem("repairWarrantySimulationDate", state.simulationDate);
-  renderWarrantyPortal();
+  loadWarrantyPortal();
   $("#warrantySimulationStatus").textContent = "Simulation reset to today. No real messages were sent.";
 }
 
@@ -317,9 +372,7 @@ function initializeWarrantyLab() {
     }
     const action = event.target.closest("[data-action]")?.dataset.action;
     if (action === "refresh-warranties") loadWarrantyPortal(true);
-    if (action === "edit-warranty") {
-      editWarranty(event.target.closest("[data-phone]")?.dataset.phone || "");
-    }
+    if (action === "run-warranty-daily") runDailyWarrantyCheck();
     if (action === "simulate-warranty-day") {
       previewWarrantyDay($("#warrantySimulationDate").value);
     }
@@ -340,6 +393,7 @@ function initializeWarrantyLab() {
         button.textContent = "Test submitted to Twilio";
         const status = button.closest(".warranty-message-preview").querySelector(".warranty-not-sent");
         status.textContent = `Accepted by Twilio (${result.message_sid}); delivery may take a moment.`;
+        loadWarrantyPortal();
         showToast("Twilio accepted the test message. Check WhatsApp for delivery.");
       }).catch((error) => {
         button.disabled = false;
@@ -352,7 +406,6 @@ function initializeWarrantyLab() {
     }
     if (action === "reset-warranty-simulation") resetSimulation();
   });
-  $("#warrantyForm").addEventListener("submit", saveWarranty);
   $("#warrantyScheduleForm").addEventListener("submit", saveReminderSchedule);
   $("#settingsForm").addEventListener("submit", () => {
     window.setTimeout(() => {
@@ -366,7 +419,7 @@ function initializeWarrantyLab() {
     localStorage.setItem("repairWarrantySimulationDate", state.simulationDate);
     renderWarrantyRecords();
     $("#warrantySimulationStatus").textContent =
-      `Selected ${state.simulationDate}. Preview it or advance one day to see due reminders.`;
+      `Selected ${state.simulationDate}. Click 'Preview this day' to fetch near-expiry CRM invoices.`;
   });
 }
 

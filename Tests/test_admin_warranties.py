@@ -9,19 +9,21 @@ from Backend.admin_warranties import (
     ReminderScheduleInput,
     SendWarrantyTestInput,
     SimulationInput,
-    WarrantyInput,
-    get_reminder_schedule,
+    get_schedule,
+    get_warranty_dashboard,
+    list_warranties,
     save_reminder_schedule,
-    save_warranty,
     send_warranty_test_message,
     simulate_warranty_day,
 )
 
 
 class FakeWarrantyAdminCursor:
-    def __init__(self, warranties, reminder_days):
-        self.warranties = warranties
-        self.reminder_days = reminder_days
+    def __init__(self, invoices, reminder_days=(10, 7, 4, 1), logs=None):
+        # invoices: list of (invoice_id, customer_id, phone, norm_phone, name, inv_no, inv_date, item_name, wty_months, exp_date, last_milestone)
+        self.invoices = invoices
+        self.reminder_days = list(reminder_days)
+        self.logs = list(logs or [])
         self.row = None
         self.rows = []
 
@@ -32,33 +34,49 @@ class FakeWarrantyAdminCursor:
         return False
 
     def execute(self, query, params=None):
-        normalized_query = " ".join(query.split()).lower()
-        if normalized_query.startswith("create table") or normalized_query.startswith("alter table"):
+        q = " ".join(query.split()).lower()
+        if q.startswith("create table") or q.startswith("alter table") or q.startswith("create index"):
             return
-        if normalized_query.startswith("insert into warranty_reminder_settings"):
+        if q.startswith("select to_regclass"):
+            self.row = (None,)
+            return
+        if q.startswith("insert into warranty_reminder_settings"):
             if params:
-                self.reminder_days = params[0]
+                self.reminder_days = list(params[0])
             return
-        if normalized_query.startswith("select reminder_days"):
+        if q.startswith("select reminder_days"):
             self.row = (self.reminder_days,)
             return
-        if (
-            normalized_query.startswith("select phone_number")
-            and "where phone_number = %s" in normalized_query
-        ):
-            phone_number = (params or (None,))[0]
-            self.row = next(
-                (warranty for warranty in self.warranties if warranty[0] == phone_number),
-                None,
+        if q.startswith("select current_simulated_date"):
+            self.row = (date(2030, 1, 1),)
+            return
+        if "from crm_invoices as i join customers as c" in q and "between %s and %s" in q:
+            start_d, end_d = params
+            self.rows = [
+                (inv[0], inv[1], inv[2], inv[3], inv[4], inv[5], inv[7], inv[9], inv[10])
+                for inv in self.invoices
+                if inv[9] is not None and start_d <= inv[9] <= end_d
+            ]
+            return
+        if "from crm_invoices as i join customers as c" in q and "where i.warranty_expires_at is not null" in q:
+            self.rows = [
+                inv for inv in self.invoices if inv[9] is not None
+            ]
+            return
+        if "from crm_invoices as i join customers as c" in q:
+            self.row = (
+                (self.invoices[0][2], self.invoices[0][4], self.invoices[0][7], self.invoices[0][9])
+                if self.invoices
+                else None
             )
             return
-        if normalized_query.startswith("select phone_number"):
-            self.rows = self.warranties
+        if "from warranty_reminder_logs" in q:
+            self.rows = self.logs
             return
-        if normalized_query.startswith("insert into user_warranties"):
-            self.row = (*params, 0, "pending", None)
+        if q.startswith("insert into warranty_reminder_logs"):
+            self.logs.append(params)
             return
-        raise AssertionError(f"Unexpected warranty admin SQL: {normalized_query}")
+        raise AssertionError(f"Unexpected warranty admin SQL: {q}")
 
     def fetchone(self):
         return self.row
@@ -68,8 +86,8 @@ class FakeWarrantyAdminCursor:
 
 
 class FakeWarrantyAdminConnection:
-    def __init__(self, warranties, reminder_days=(10, 7, 4, 1)):
-        self.fake_cursor = FakeWarrantyAdminCursor(warranties, reminder_days)
+    def __init__(self, invoices, reminder_days=(10, 7, 4, 1)):
+        self.fake_cursor = FakeWarrantyAdminCursor(invoices, reminder_days)
 
     def __enter__(self):
         return self
@@ -82,26 +100,6 @@ class FakeWarrantyAdminConnection:
 
     def commit(self):
         return None
-
-
-def test_warranty_input_normalizes_phone_and_rejects_blank_details():
-    warranty = WarrantyInput(
-        phone_number="+1 (415) 555-2671",
-        customer_name="  Asha  ",
-        device_model="  ThinkPad  ",
-        warranty_expires_at="2030-01-11",
-    )
-
-    assert warranty.phone_number == "14155552671"
-    assert warranty.customer_name == "Asha"
-    assert warranty.device_model == "ThinkPad"
-    with pytest.raises(ValidationError):
-        WarrantyInput(
-            phone_number="14155552671",
-            customer_name=" ",
-            device_model="ThinkPad",
-            warranty_expires_at="2030-01-11",
-        )
 
 
 def test_reminder_schedule_is_sorted_and_rejects_duplicates():
@@ -119,37 +117,35 @@ def test_reminder_schedule_is_saved_for_the_delivery_job():
     )
 
     assert saved == {"reminder_days": [5, 3, 1]}
-    assert get_reminder_schedule(connection) == saved
+    assert get_schedule(connection) == saved
 
 
-def test_warranty_upsert_normalizes_customer_and_resets_milestone_when_expiry_changes():
-    connection = FakeWarrantyAdminConnection([])
-    warranty = WarrantyInput(
-        phone_number="+1 (415) 555-2671",
-        customer_name="Asha",
-        device_model="ThinkPad",
-        warranty_expires_at="2030-01-11",
+def test_list_warranties_and_dashboard_read_unified_crm_invoices():
+    connection = FakeWarrantyAdminConnection(
+        [
+            (1, 10, "14155550101", "14155550101", "Asha", "INV-1", date(2029, 7, 11), "ThinkPad", 6, date(2030, 1, 11), None),
+            (2, 11, "14155550102", "14155550102", "Bo", "INV-2", date(2029, 7, 8), "MacBook", 6, date(2030, 1, 8), None),
+            (3, 12, "14155550103", "14155550103", "Cy", "INV-3", date(2029, 7, 6), "Laptop", 6, date(2030, 1, 6), None),
+        ]
     )
 
-    result = save_warranty(warranty, connection)
+    all_records = list_warranties(connection)
+    assert len(all_records) == 3
+    assert all_records[0]["invoice_number"] == "INV-1"
 
-    assert result == {
-        "phone_number": "14155552671",
-        "customer_name": "Asha",
-        "device_model": "ThinkPad",
-        "warranty_expires_at": "2030-01-11",
-        "repair_progress_pct": 0,
-        "repair_status": "pending",
-        "last_reminded_milestone": None,
-    }
+    dashboard = get_warranty_dashboard(connection, target_date=date(2030, 1, 1))
+    assert dashboard["window_days"] == 10
+    assert dashboard["total_near_expiry"] == 3
+    assert dashboard["due_count"] == 2
+    assert [r["customer_name"] for r in dashboard["records"]] == ["Asha", "Bo", "Cy"]
 
 
 def test_simulation_previews_due_customers_without_sending():
     connection = FakeWarrantyAdminConnection(
         [
-            ("14155550101", "Asha", "ThinkPad", date(2030, 1, 11)),
-            ("14155550102", "Bo", "MacBook", date(2030, 1, 8)),
-            ("14155550103", "Cy", "Laptop", date(2030, 1, 6)),
+            (1, 10, "14155550101", "14155550101", "Asha", "INV-1", date(2029, 7, 11), "ThinkPad", 6, date(2030, 1, 11), None),
+            (2, 11, "14155550102", "14155550102", "Bo", "INV-2", date(2029, 7, 8), "MacBook", 6, date(2030, 1, 8), None),
+            (3, 12, "14155550103", "14155550103", "Cy", "INV-3", date(2029, 7, 6), "Laptop", 6, date(2030, 1, 6), None),
         ]
     )
 
@@ -158,8 +154,10 @@ def test_simulation_previews_due_customers_without_sending():
         connection,
     )
 
+    assert len(result["near_expiry"]) == 3
     assert [event["customer_name"] for event in result["events"]] == ["Asha", "Bo"]
     assert [event["days_remaining"] for event in result["events"]] == [10, 7]
+    assert result["events"][0]["buttons"] == [{"id": "schedule_checkup", "title": "📅 Schedule"}]
     assert result["events"][0]["message"] == (
         "Hi Asha, your warranty for ThinkPad is due in 10 days "
         "(expires 11/01/2030). Tap Schedule below if you'd like to book a checkup!"
@@ -170,14 +168,14 @@ def test_simulation_previews_due_customers_without_sending():
     )
 
 
-def test_twilio_test_message_sends_only_a_due_preview(monkeypatch):
+def test_twilio_test_message_sends_only_a_due_preview_with_buttons(monkeypatch):
     connection = FakeWarrantyAdminConnection(
-        [("14155550101", "Asha", "ThinkPad", date(2030, 1, 11))]
+        [(1, 10, "14155550101", "14155550101", "Asha", "INV-1", date(2029, 7, 11), "ThinkPad", 6, date(2030, 1, 11), None)]
     )
     sent = []
 
-    def fake_send(phone_number, message):
-        sent.append((phone_number, message))
+    def fake_send(phone_number, message, buttons=None):
+        sent.append((phone_number, message, buttons))
         return "SM-test-message"
 
     monkeypatch.setattr(admin_warranties, "send_twilio_whatsapp_message", fake_send)
@@ -200,19 +198,20 @@ def test_twilio_test_message_sends_only_a_due_preview(monkeypatch):
             "14155550101",
             "Hi Asha, your warranty for ThinkPad is due in 10 days "
             "(expires 11/01/2030). Tap Schedule below if you'd like to book a checkup!",
+            [{"id": "schedule_checkup", "title": "📅 Schedule"}],
         )
     ]
 
 
 def test_twilio_test_message_rejects_non_milestone_dates(monkeypatch):
     connection = FakeWarrantyAdminConnection(
-        [("14155550101", "Asha", "ThinkPad", date(2030, 1, 11))]
+        [(1, 10, "14155550101", "14155550101", "Asha", "INV-1", date(2029, 7, 11), "ThinkPad", 6, date(2030, 1, 11), None)]
     )
     sent = []
     monkeypatch.setattr(
         admin_warranties,
         "send_twilio_whatsapp_message",
-        lambda phone_number, message: sent.append((phone_number, message)),
+        lambda phone_number, message, buttons=None: sent.append((phone_number, message)),
     )
 
     with pytest.raises(HTTPException) as error:

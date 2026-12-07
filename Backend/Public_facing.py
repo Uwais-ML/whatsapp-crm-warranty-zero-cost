@@ -14,6 +14,7 @@ from psycopg2.extensions import connection as PgConnection
 from starlette.responses import StreamingResponse
 
 from Agent.Agent import Agent
+from Backend.appointment_slots import check_slot_availability
 from Backend.chat_sessions import load_conversation, save_conversation
 from Backend.cors import configure_frontend_cors
 from Backend.crm_sync_hooks import (
@@ -24,6 +25,7 @@ from Backend.crm_sync_hooks import (
 )
 from Backend.customer_utils import normalize_phone_number
 from Backend.database import get_db_connection
+from Backend.public_appointments_check import router as appointments_check_router
 from Backend.public_crm import router as public_crm_router
 from Backend.templates_service import render_template
 from Backend.whatsapp_webhook import router as whatsapp_webhook_router
@@ -34,6 +36,7 @@ from Database.warranty_service import get_simulated_date
 app = FastAPI(title="Expert IT Solution Public API")
 configure_frontend_cors(app)
 app.include_router(whatsapp_webhook_router)
+app.include_router(appointments_check_router)
 app.include_router(public_crm_router)
 logger = logging.getLogger(__name__)
 _conversation_locks: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
@@ -152,6 +155,13 @@ def book_appointment(
     request: AppointmentRequest,
     conn: Annotated[PgConnection, Depends(get_db_connection)],
 ) -> dict[str, int | str]:
+    if isinstance(conn, PgConnection):
+        slot = check_slot_availability(conn, request.preferred_date, request.preferred_time)
+        if not slot.get("available"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(slot.get("message") or "Requested appointment slot is not available."),
+            )
     normalized_phone = normalize_phone_number(request.phone)
     with conn:
         with conn.cursor() as cursor:

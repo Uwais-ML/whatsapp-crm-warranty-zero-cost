@@ -6,19 +6,105 @@ import re
 from typing import Any
 
 import psycopg2
+from psycopg2.extensions import connection as PgConnection
 
 from Backend.database import get_db_connection
+
+DEFAULT_TEMPLATES_PATH = Path(__file__).with_name("default_templates.json")
+ACTIVE_TEMPLATES_PATH = Path(__file__).with_name("active_templates.json")
+_OPTIONAL_EMPTY_KEYS = frozenset(
+    {"expiry_sentence", "invoice_number", "history_lines", "warranty_line"}
+)
+
+
+def _normalize_buttons(raw: Any) -> list[dict[str, str]]:
+    parsed = raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            parsed = []
+    if not isinstance(parsed, list):
+        return []
+    buttons: list[dict[str, str]] = []
+    for btn in parsed:
+        if not isinstance(btn, dict):
+            continue
+        btn_id = str(btn.get("id") or "").strip()
+        title = str(btn.get("title") or "").strip()
+        if btn_id and title:
+            buttons.append({"id": btn_id, "title": title})
+    return buttons
+
+
+def _normalize_placeholders(raw: Any) -> list[str]:
+    parsed = raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            parsed = []
+    return [str(item) for item in parsed] if isinstance(parsed, list) else []
 
 
 @lru_cache(maxsize=1)
 def get_default_templates() -> dict[str, dict[str, Any]]:
-    path = Path(__file__).with_name("default_templates.json")
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(DEFAULT_TEMPLATES_PATH.read_text(encoding="utf-8"))
+
+
+def get_active_templates_from_file() -> dict[str, dict[str, Any]]:
+    """Read all active templates from active_templates.json (fallback to default_templates.json)."""
+    if ACTIVE_TEMPLATES_PATH.exists():
+        try:
+            data = json.loads(ACTIVE_TEMPLATES_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data:
+                return data
+        except (OSError, json.JSONDecodeError):
+            pass
+    return {k: dict(v) for k, v in get_default_templates().items()}
+
+
+def save_active_templates_to_file(
+    templates: list[dict[str, Any]] | dict[str, dict[str, Any]],
+) -> None:
+    """Persist the full active templates map (system, utility, and custom broadcasts) to disk."""
+    if isinstance(templates, dict):
+        items = list(templates.values())
+    else:
+        items = list(templates)
+    payload: dict[str, dict[str, Any]] = {}
+    for item in items:
+        key = str(item.get("template_key") or "").strip()
+        if not key:
+            continue
+        payload[key] = {
+            "template_key": key,
+            "name": str(item.get("name") or key),
+            "category": str(item.get("category") or "custom"),
+            "description": str(item.get("description") or ""),
+            "body": str(item.get("body") or ""),
+            "buttons": _normalize_buttons(item.get("buttons")),
+            "placeholders": _normalize_placeholders(item.get("placeholders")),
+            "is_system": bool(item.get("is_system", False)),
+        }
+    ACTIVE_TEMPLATES_PATH.write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+
+def sync_active_templates_file(conn: psycopg2.extensions.connection) -> list[dict[str, Any]]:
+    """Load all rows from message_templates and write them to active_templates.json."""
+    items = list_templates(conn)
+    save_active_templates_to_file(items)
+    return items
 
 
 def ensure_templates_tables(conn: psycopg2.extensions.connection) -> None:
-    """Create template and broadcast history tables and seed core templates."""
+    """Create template and broadcast history tables and seed core & utility templates."""
+    seed_source = get_active_templates_from_file()
     defaults = get_default_templates()
+    merged_seed = {**defaults, **seed_source}
     with conn.cursor() as cursor:
         cursor.execute(
             """
@@ -47,27 +133,35 @@ def ensure_templates_tables(conn: psycopg2.extensions.connection) -> None:
                 simulator_delivered INTEGER NOT NULL DEFAULT 0,
                 whatsapp_sent INTEGER NOT NULL DEFAULT 0,
                 whatsapp_failed INTEGER NOT NULL DEFAULT 0,
+                buttons JSONB NOT NULL DEFAULT '[]'::jsonb,
                 results JSONB NOT NULL DEFAULT '[]'::jsonb,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             );
             """
         )
-        for tpl in defaults.values():
+        cursor.execute(
+            """
+            ALTER TABLE broadcast_logs
+            ADD COLUMN IF NOT EXISTS buttons JSONB NOT NULL DEFAULT '[]'::jsonb;
+            """
+        )
+        for tpl in merged_seed.values():
             cursor.execute(
                 """
                 INSERT INTO message_templates
                     (template_key, name, category, description, body, buttons, placeholders, is_system)
-                VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, TRUE)
+                VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s)
                 ON CONFLICT (template_key) DO NOTHING;
                 """,
                 (
                     tpl["template_key"],
                     tpl["name"],
-                    tpl["category"],
-                    tpl["description"],
+                    tpl.get("category", "system"),
+                    tpl.get("description", ""),
                     tpl["body"],
-                    json.dumps(tpl["buttons"], ensure_ascii=False),
-                    json.dumps(tpl["placeholders"], ensure_ascii=False),
+                    json.dumps(_normalize_buttons(tpl.get("buttons")), ensure_ascii=False),
+                    json.dumps(_normalize_placeholders(tpl.get("placeholders")), ensure_ascii=False),
+                    bool(tpl.get("is_system", True)),
                 ),
             )
     conn.commit()
@@ -80,15 +174,15 @@ def row_to_template(row: tuple[Any, ...]) -> dict[str, Any]:
         "category": row[2],
         "description": row[3],
         "body": row[4],
-        "buttons": list(row[5]) if isinstance(row[5], list) else [],
-        "placeholders": list(row[6]) if isinstance(row[6], list) else [],
+        "buttons": _normalize_buttons(row[5]),
+        "placeholders": _normalize_placeholders(row[6]),
         "is_system": bool(row[7]),
         "updated_at": row[8].isoformat() if row[8] else None,
     }
 
 
 def list_templates(conn: psycopg2.extensions.connection) -> list[dict[str, Any]]:
-    """Return all saved templates with the 4 core templates ordered first."""
+    """Return all saved templates with core/utility templates ordered first."""
     ensure_templates_tables(conn)
     with conn.cursor() as cursor:
         cursor.execute(
@@ -112,7 +206,8 @@ def get_template(
     template_key: str,
     conn: psycopg2.extensions.connection | None = None,
 ) -> dict[str, Any]:
-    """Fetch a template from DB or fall back to built-in defaults if DB is unavailable."""
+    """Fetch a template from DB or fall back to active_templates.json / default_templates.json."""
+    active = get_active_templates_from_file()
     defaults = get_default_templates()
     try:
         if conn is not None:
@@ -134,15 +229,27 @@ def get_template(
             conn_iter = get_db_connection()
             db_conn = next(conn_iter)
             try:
-                return get_template(template_key, db_conn)
+                if isinstance(db_conn, PgConnection):
+                    return get_template(template_key, db_conn)
             finally:
                 conn_iter.close()
     except Exception:
-        if template_key not in defaults:
+        if template_key not in active and template_key not in defaults:
             raise
+    if template_key in active:
+        tpl = active[template_key]
+        return {
+            **tpl,
+            "buttons": _normalize_buttons(tpl.get("buttons")),
+            "placeholders": _normalize_placeholders(tpl.get("placeholders")),
+        }
     if template_key in defaults:
         tpl = defaults[template_key]
-        return {**tpl, "buttons": [dict(b) for b in tpl["buttons"]], "placeholders": list(tpl["placeholders"])}
+        return {
+            **tpl,
+            "buttons": _normalize_buttons(tpl.get("buttons")),
+            "placeholders": _normalize_placeholders(tpl.get("placeholders")),
+        }
     raise KeyError(f"Template '{template_key}' not found.")
 
 
@@ -177,7 +284,12 @@ def render_template_text(body: str, context: dict[str, Any] | None = None) -> st
     def _replace(match: re.Match[str]) -> str:
         key = match.group(1)
         val = values.get(key)
-        return str(val) if val is not None and str(val) != "" else match.group(0)
+        if val is None:
+            return match.group(0)
+        text = str(val)
+        if text != "":
+            return text
+        return "" if key in _OPTIONAL_EMPTY_KEYS else match.group(0)
 
     return re.sub(r"\{([a-zA-Z0-9_]+)\}", _replace, body)
 
@@ -189,9 +301,5 @@ def render_template(
 ) -> tuple[str, list[dict[str, str]]]:
     """Return rendered (text, buttons) for the given template key."""
     template = get_template(template_key, conn)
-    buttons = [
-        {"id": str(btn.get("id", "")), "title": str(btn.get("title", ""))}
-        for btn in template.get("buttons", [])
-        if isinstance(btn, dict) and btn.get("title")
-    ]
+    buttons = _normalize_buttons(template.get("buttons"))
     return render_template_text(template["body"], context), buttons

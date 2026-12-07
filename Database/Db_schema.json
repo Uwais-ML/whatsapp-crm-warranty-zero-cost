@@ -277,21 +277,6 @@
         "rate_36m": { "type": "integer", "nullable": false }
       }
     },
-    "user_warranties": {
-      "columns": {
-        "id": { "type": "serial", "primary_key": true },
-        "phone_number": { "type": "text", "nullable": false, "unique": true },
-        "customer_name": { "type": "text", "nullable": false, "default": "Customer" },
-        "device_model": { "type": "text", "nullable": false, "default": "Laptop" },
-        "warranty_expires_at": { "type": "date", "nullable": true },
-        "repair_progress_pct": { "type": "integer", "nullable": false, "default": 0 },
-        "repair_status": { "type": "text", "nullable": false, "default": "pending" },
-        "pickup_time": { "type": "text", "nullable": true },
-        "last_reminded_milestone": { "type": "integer", "nullable": true },
-        "customer_id": { "type": "bigint", "nullable": true, "references": "customers.id", "on_delete": "set null" },
-        "updated_at": { "type": "timestamptz", "nullable": false }
-      }
-    },
     "warranty_reminder_settings": {
       "columns": {
         "id": { "type": "smallint", "primary_key": true },
@@ -321,6 +306,7 @@
         "total_amount": { "type": "numeric(12,2)", "nullable": false, "default": 0 },
         "warranty_months": { "type": "integer", "nullable": false, "default": 0 },
         "warranty_expires_at": { "type": "date", "nullable": true },
+        "last_reminded_milestone": { "type": "integer", "nullable": true },
         "source": { "type": "text", "nullable": false, "default": "manual" },
         "notes": { "type": "text", "nullable": false, "default": "" },
         "created_at": { "type": "timestamptz", "nullable": false }
@@ -333,6 +319,8 @@
         "device_model": { "type": "text", "nullable": false },
         "issue": { "type": "text", "nullable": false, "default": "" },
         "status": { "type": "text", "nullable": false, "default": "in_progress" },
+        "repair_progress_pct": { "type": "integer", "nullable": false, "default": 0 },
+        "pickup_time": { "type": "text", "nullable": true },
         "amount": { "type": "numeric(12,2)", "nullable": false, "default": 0 },
         "invoice_number": { "type": "text", "nullable": false, "default": "" },
         "repaired_at": { "type": "date", "nullable": false },
@@ -342,6 +330,23 @@
         "notes": { "type": "text", "nullable": false, "default": "" },
         "created_at": { "type": "timestamptz", "nullable": false },
         "updated_at": { "type": "timestamptz", "nullable": false }
+      }
+    },
+    "warranty_reminder_logs": {
+      "columns": {
+        "id": { "type": "bigserial", "primary_key": true },
+        "invoice_id": { "type": "bigint", "nullable": true, "references": "crm_invoices.id", "on_delete": "set null" },
+        "customer_id": { "type": "bigint", "nullable": true, "references": "customers.id", "on_delete": "set null" },
+        "phone_number": { "type": "text", "nullable": false },
+        "customer_name": { "type": "text", "nullable": false, "default": "Customer" },
+        "device_model": { "type": "text", "nullable": false, "default": "Laptop" },
+        "warranty_expires_at": { "type": "date", "nullable": true },
+        "days_remaining": { "type": "integer", "nullable": false },
+        "message": { "type": "text", "nullable": false },
+        "buttons": { "type": "jsonb", "nullable": false },
+        "delivery_status": { "type": "text", "nullable": false, "default": "sent" },
+        "channel": { "type": "text", "nullable": false, "default": "whatsapp" },
+        "sent_at": { "type": "timestamptz", "nullable": false }
       }
     },
     "crm_visits": {
@@ -424,17 +429,21 @@
     "ALTER TABLE customers ADD COLUMN IF NOT EXISTS bot_auto_reply BOOLEAN NOT NULL DEFAULT TRUE;",
     "ALTER TABLE customers ADD COLUMN IF NOT EXISTS referred_by_customer_id BIGINT REFERENCES customers(id) ON DELETE SET NULL;",
     "CREATE INDEX IF NOT EXISTS customers_referred_by_idx ON customers(referred_by_customer_id);",
-    "CREATE TABLE IF NOT EXISTS user_warranties (id SERIAL PRIMARY KEY, phone_number TEXT UNIQUE NOT NULL, customer_name TEXT NOT NULL DEFAULT 'Customer', device_model TEXT NOT NULL DEFAULT 'Laptop', warranty_expires_at DATE, repair_progress_pct INTEGER NOT NULL DEFAULT 0 CHECK (repair_progress_pct BETWEEN 0 AND 100), repair_status TEXT NOT NULL DEFAULT 'pending', pickup_time TEXT, last_reminded_milestone INTEGER, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());",
-    "ALTER TABLE user_warranties ADD COLUMN IF NOT EXISTS customer_id BIGINT REFERENCES customers(id) ON DELETE SET NULL;",
-    "CREATE INDEX IF NOT EXISTS user_warranties_customer_id_idx ON user_warranties(customer_id);",
     "CREATE TABLE IF NOT EXISTS crm_settings (id SMALLINT PRIMARY KEY CHECK (id = 1), repeated_min_closed INTEGER NOT NULL DEFAULT 2 CHECK (repeated_min_closed >= 1), high_value_repair_min NUMERIC(12,2) NOT NULL DEFAULT 5000, high_value_buy_min NUMERIC(12,2) NOT NULL DEFAULT 30000, updated_at TIMESTAMPTZ NOT NULL DEFAULT now());",
     "INSERT INTO crm_settings (id, repeated_min_closed, high_value_repair_min, high_value_buy_min) VALUES (1, 2, 5000, 30000) ON CONFLICT (id) DO NOTHING;",
-    "CREATE TABLE IF NOT EXISTS crm_invoices (id bigserial PRIMARY KEY, customer_id bigint NOT NULL REFERENCES customers(id) ON DELETE CASCADE, invoice_number text NOT NULL DEFAULT '', invoice_date date NOT NULL DEFAULT CURRENT_DATE, deal_type text NOT NULL DEFAULT 'sale' CHECK (deal_type IN ('sale', 'repair')), item_name text NOT NULL, subtotal numeric(12,2) NOT NULL DEFAULT 0, gst_amount numeric(12,2) NOT NULL DEFAULT 0, total_amount numeric(12,2) NOT NULL DEFAULT 0, warranty_months integer NOT NULL DEFAULT 0, warranty_expires_at date, source text NOT NULL DEFAULT 'manual', notes text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());",
+    "CREATE TABLE IF NOT EXISTS crm_invoices (id bigserial PRIMARY KEY, customer_id bigint NOT NULL REFERENCES customers(id) ON DELETE CASCADE, invoice_number text NOT NULL DEFAULT '', invoice_date date NOT NULL DEFAULT CURRENT_DATE, deal_type text NOT NULL DEFAULT 'sale' CHECK (deal_type IN ('sale', 'repair')), item_name text NOT NULL, subtotal numeric(12,2) NOT NULL DEFAULT 0, gst_amount numeric(12,2) NOT NULL DEFAULT 0, total_amount numeric(12,2) NOT NULL DEFAULT 0, warranty_months integer NOT NULL DEFAULT 0, warranty_expires_at date, last_reminded_milestone integer, source text NOT NULL DEFAULT 'manual', notes text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());",
+    "ALTER TABLE crm_invoices ADD COLUMN IF NOT EXISTS last_reminded_milestone integer;",
     "CREATE UNIQUE INDEX IF NOT EXISTS crm_invoices_customer_invoice_uidx ON crm_invoices(customer_id, invoice_number) WHERE invoice_number <> '';",
     "CREATE INDEX IF NOT EXISTS crm_invoices_customer_id_idx ON crm_invoices(customer_id);",
-    "CREATE TABLE IF NOT EXISTS crm_repairs (id bigserial PRIMARY KEY, customer_id bigint NOT NULL REFERENCES customers(id) ON DELETE CASCADE, device_model text NOT NULL, issue text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'in_progress' CHECK (status IN ('pending', 'in_progress', 'completed', 'cancelled')), amount numeric(12,2) NOT NULL DEFAULT 0, invoice_number text NOT NULL DEFAULT '', repaired_at date NOT NULL DEFAULT CURRENT_DATE, warranty_months integer NOT NULL DEFAULT 0, warranty_expires_at date, source text NOT NULL DEFAULT 'manual', notes text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());",
+    "CREATE INDEX IF NOT EXISTS crm_invoices_warranty_expires_idx ON crm_invoices(warranty_expires_at) WHERE warranty_expires_at IS NOT NULL;",
+    "CREATE TABLE IF NOT EXISTS crm_repairs (id bigserial PRIMARY KEY, customer_id bigint NOT NULL REFERENCES customers(id) ON DELETE CASCADE, device_model text NOT NULL, issue text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'in_progress' CHECK (status IN ('pending', 'in_progress', 'completed', 'cancelled')), repair_progress_pct integer NOT NULL DEFAULT 0, pickup_time text, amount numeric(12,2) NOT NULL DEFAULT 0, invoice_number text NOT NULL DEFAULT '', repaired_at date NOT NULL DEFAULT CURRENT_DATE, warranty_months integer NOT NULL DEFAULT 0, warranty_expires_at date, source text NOT NULL DEFAULT 'manual', notes text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());",
+    "ALTER TABLE crm_repairs ADD COLUMN IF NOT EXISTS repair_progress_pct integer NOT NULL DEFAULT 0;",
+    "ALTER TABLE crm_repairs ADD COLUMN IF NOT EXISTS pickup_time text;",
     "CREATE UNIQUE INDEX IF NOT EXISTS crm_repairs_customer_invoice_uidx ON crm_repairs(customer_id, invoice_number) WHERE invoice_number <> '';",
     "CREATE INDEX IF NOT EXISTS crm_repairs_customer_id_idx ON crm_repairs(customer_id);",
+    "CREATE INDEX IF NOT EXISTS crm_repairs_warranty_expires_idx ON crm_repairs(warranty_expires_at) WHERE warranty_expires_at IS NOT NULL;",
+    "CREATE TABLE IF NOT EXISTS warranty_reminder_logs (id bigserial PRIMARY KEY, invoice_id bigint REFERENCES crm_invoices(id) ON DELETE SET NULL, customer_id bigint REFERENCES customers(id) ON DELETE SET NULL, phone_number text NOT NULL, customer_name text NOT NULL DEFAULT 'Customer', device_model text NOT NULL DEFAULT 'Laptop', warranty_expires_at date, days_remaining integer NOT NULL, message text NOT NULL, buttons jsonb NOT NULL DEFAULT '[]'::jsonb, delivery_status text NOT NULL DEFAULT 'sent', channel text NOT NULL DEFAULT 'whatsapp', sent_at timestamptz NOT NULL DEFAULT now());",
+    "CREATE INDEX IF NOT EXISTS warranty_reminder_logs_sent_at_idx ON warranty_reminder_logs(sent_at DESC);",
     "CREATE TABLE IF NOT EXISTS crm_visits (id bigserial PRIMARY KEY, customer_id bigint NOT NULL REFERENCES customers(id) ON DELETE CASCADE, visited_at timestamptz NOT NULL DEFAULT now(), purpose text NOT NULL DEFAULT '', source text NOT NULL DEFAULT 'manual', notes text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());",
     "CREATE INDEX IF NOT EXISTS crm_visits_customer_id_idx ON crm_visits(customer_id);",
     "CREATE TABLE IF NOT EXISTS crm_referrals (id bigserial PRIMARY KEY, referrer_customer_id bigint NOT NULL REFERENCES customers(id) ON DELETE CASCADE, referred_customer_id bigint REFERENCES customers(id) ON DELETE SET NULL, referred_name text NOT NULL DEFAULT '', referred_phone text NOT NULL DEFAULT '', notes text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());",

@@ -13,6 +13,7 @@ from Backend.templates_service import (
     get_default_templates,
     list_templates,
     row_to_template,
+    sync_active_templates_file,
 )
 
 router = APIRouter(
@@ -99,6 +100,7 @@ def create_template(request: TemplateCreateInput, conn: AdminConnection) -> dict
                 (template_key, request.name, request.description.strip(), request.body, json.dumps(buttons_data, ensure_ascii=False), json.dumps(request.placeholders, ensure_ascii=False)),
             )
             row = cursor.fetchone()
+    sync_active_templates_file(conn)
     return row_to_template(row)
 
 
@@ -122,6 +124,7 @@ def update_template(template_key: str, request: TemplateUpdateInput, conn: Admin
             row = cursor.fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Template not found.")
+    sync_active_templates_file(conn)
     return row_to_template(row)
 
 
@@ -145,6 +148,7 @@ def reset_system_template(template_key: str, conn: AdminConnection) -> dict[str,
                 (default["name"], default["description"], default["body"], json.dumps(default["buttons"], ensure_ascii=False), json.dumps(default["placeholders"], ensure_ascii=False), template_key),
             )
             row = cursor.fetchone()
+    sync_active_templates_file(conn)
     return row_to_template(row)
 
 
@@ -166,4 +170,5 @@ def delete_template(template_key: str, conn: AdminConnection) -> Response:
                     detail="Core bot templates cannot be deleted; you can edit or reset them.",
                 )
             cursor.execute("DELETE FROM message_templates WHERE template_key = %s;", (template_key,))
+    sync_active_templates_file(conn)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

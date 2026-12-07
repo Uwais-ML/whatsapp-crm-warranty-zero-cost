@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from Database.crm_repository import upsert_crm_customer
-from Database.crm_stage_utils import add_months, canonical_whatsapp_phone, detect_warranty_months, recompute_customer_stages
+from Database.crm_stage_utils import add_months, detect_warranty_months, recompute_customer_stages
 
 
 def _norm_header(name: str) -> str:
@@ -178,13 +178,6 @@ def import_vyapar_rows(conn: Any, rows: list[dict[str, Any]]) -> dict[str, Any]:
                         "VALUES (%s, %s, %s, 'completed', %s, %s, %s, %s, %s, 'vyapar', %s) ON CONFLICT (customer_id, invoice_number) WHERE invoice_number <> '' DO UPDATE SET "
                         "device_model = EXCLUDED.device_model, amount = EXCLUDED.amount, repaired_at = EXCLUDED.repaired_at, warranty_months = EXCLUDED.warranty_months, warranty_expires_at = EXCLUDED.warranty_expires_at, notes = EXCLUDED.notes;",
                         (cid, item, notes or "Vyapar Repair", total, inv_no, deal_date, months, exp_date, notes),
-                    )
-                if exp_date is not None:
-                    canon = canonical_whatsapp_phone(phone) or phone
-                    cursor.execute(
-                        "INSERT INTO user_warranties (phone_number, customer_name, device_model, warranty_expires_at, customer_id) VALUES (%s, %s, %s, %s, %s) "
-                        "ON CONFLICT (phone_number) DO UPDATE SET customer_name = COALESCE(NULLIF(EXCLUDED.customer_name, ''), user_warranties.customer_name), device_model = EXCLUDED.device_model, warranty_expires_at = EXCLUDED.warranty_expires_at, customer_id = EXCLUDED.customer_id, updated_at = NOW();",
-                        (canon, cust_name or "Customer", item, exp_date, cid),
                     )
                 customer_ids.add(cid)
                 processed += 1

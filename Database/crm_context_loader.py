@@ -26,43 +26,26 @@ def _matches_conversation(conversation_id: str, *phones: str | None) -> bool:
     return False
 
 
-def _find_customer_and_warranty(
+def _find_customer(
     cursor: Any, conv_id: str, candidate_phone: str | None
-) -> tuple[tuple[Any, ...] | None, tuple[Any, ...] | None]:
-    cust: tuple[Any, ...] | None = None
-    uw: tuple[Any, ...] | None = None
+) -> tuple[Any, ...] | None:
     cust_cols = "id, phone, normalized_phone, customer_name, sales_stage, repair_stage, bot_auto_reply"
-    uw_cols = "phone_number, customer_name, device_model, warranty_expires_at, customer_id"
-
     if candidate_phone:
         variants = phone_lookup_variants(candidate_phone)
         if variants:
-            cursor.execute(f"SELECT {cust_cols} FROM customers WHERE normalized_phone = ANY(%s) OR phone = ANY(%s) ORDER BY id ASC LIMIT 1;", (variants, variants))
+            cursor.execute(
+                f"SELECT {cust_cols} FROM customers WHERE normalized_phone = ANY(%s) OR phone = ANY(%s) ORDER BY id ASC LIMIT 1;",
+                (variants, variants),
+            )
             cust = cursor.fetchone()
-            cust_id = int(cust[0]) if cust else None
-            cursor.execute(f"SELECT {uw_cols} FROM user_warranties WHERE customer_id = %s OR phone_number = ANY(%s) ORDER BY updated_at DESC LIMIT 1;", (cust_id, variants))
-            return cust, cursor.fetchone()
+            if cust is not None:
+                return cust
 
     cursor.execute(f"SELECT {cust_cols} FROM customers ORDER BY id ASC;")
     for row in cursor.fetchall():
         if _matches_conversation(conv_id, row[1], row[2]):
-            cust = row
-            break
-
-    if cust is not None:
-        variants = phone_lookup_variants(cust[1]) or phone_lookup_variants(cust[2])
-        cursor.execute(f"SELECT {uw_cols} FROM user_warranties WHERE customer_id = %s OR phone_number = ANY(%s) ORDER BY updated_at DESC LIMIT 1;", (int(cust[0]), variants or [""]))
-        return cust, cursor.fetchone()
-
-    cursor.execute(f"SELECT {uw_cols} FROM user_warranties ORDER BY updated_at DESC;")
-    for row in cursor.fetchall():
-        if _matches_conversation(conv_id, row[0]):
-            uw = row
-            break
-    if uw is not None and uw[4] is not None:
-        cursor.execute(f"SELECT {cust_cols} FROM customers WHERE id = %s;", (int(uw[4]),))
-        cust = cursor.fetchone()
-    return cust, uw
+            return row
+    return None
 
 
 def enrich_conversation_state(
@@ -79,7 +62,7 @@ def enrich_conversation_state(
     candidate_phone = phone_hint or profile.get("phone") or profile.get("canonical_phone")
 
     with conn.cursor() as cursor:
-        cust, uw = _find_customer_and_warranty(cursor, str(conversation_id), str(candidate_phone) if candidate_phone else None)
+        cust = _find_customer(cursor, str(conversation_id), str(candidate_phone) if candidate_phone else None)
         last_purchase: dict[str, Any] | None = None
         last_repair: dict[str, Any] | None = None
         if cust is not None:
@@ -120,14 +103,6 @@ def enrich_conversation_state(
         })
         if cust[3]:
             profile["customer_name"] = cust[3]
-    elif uw is not None:
-        profile["phone"] = uw[0]
-        profile["canonical_phone"] = canonical_whatsapp_phone(uw[0])
-        if uw[1]:
-            profile["customer_name"] = uw[1]
-        profile.setdefault("sales_stage", "none")
-        profile.setdefault("repair_stage", "none")
-        profile.setdefault("bot_auto_reply", bool(base_state.get("bot_auto_reply", True)))
     elif phone_hint:
         profile["phone"] = phone_hint
         profile["canonical_phone"] = canonical_whatsapp_phone(phone_hint)
@@ -137,13 +112,16 @@ def enrich_conversation_state(
     if last_repair is not None:
         profile["last_repair"] = last_repair
 
-    device_model = (uw[2] if uw and uw[2] else None) or (last_purchase["item_name"] if last_purchase else None) or (last_repair["device_model"] if last_repair else None) or profile.get("device_model")
+    device_model = (
+        (last_purchase["item_name"] if last_purchase else None)
+        or (last_repair["device_model"] if last_repair else None)
+        or profile.get("device_model")
+    )
     if device_model:
         profile["device_model"] = device_model
 
     exp_date = (
-        _to_date(uw[3] if uw else None)
-        or _to_date(last_purchase["warranty_expires_at"] if last_purchase else None)
+        _to_date(last_purchase["warranty_expires_at"] if last_purchase else None)
         or _to_date(last_repair["warranty_expires_at"] if last_repair else None)
         or _to_date(profile.get("warranty_expires_at"))
     )

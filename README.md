@@ -17,16 +17,19 @@ An AI-powered customer support and appointment-booking bot for a laptop repair b
   - `Retrival.py`: Performs child-vector similarity search and returns matching parent context.
 - **Public & Admin FastAPI Backends (`Backend/`)**:
   - **Public API (`Backend/Public_facing.py`)**: `POST /chat/stream`, `POST /appointments`, `GET /offers`, `GET /today`, `GET /working-hours`.
-  - **Admin API (`Backend/Admin_facing.py`)**: Bearer-token-protected (`ADMIN_API_TOKEN`) routes for offers, today's status, working hours, appointments, customer CRM, and warranties (`GET/POST /admin/warranties`, `GET/PUT /admin/warranties/schedule`, `POST /admin/warranties/simulate-day`).
-- **Customer CRM**:
-  - Matches customers by normalized phone number; appointment submissions create/update the customer and attach the case.
-  - Admins can add customers with optional names, view appointment/case and payment history, and manually log payments with amount/currency and an optional linked case.
-  - Displays case and payment counts. It does not count chat sessions, estimate AI cost, or call an LLM for customer summaries.
+  - **Admin API (`Backend/Admin_facing.py`)**: Bearer-token-protected (`ADMIN_API_TOKEN`) routes for offers, today's status, working hours, appointments, customer CRM, templates/broadcasts, and unified CRM warranty overview (`GET /admin/warranties`, `GET /admin/warranties/dashboard`, `GET /admin/warranties/logs`, `GET/PUT /admin/warranties/schedule`, `POST /admin/warranties/simulate-day`, `POST /admin/warranties/run-daily`).
+- **Unified Customer CRM & Warranty System**:
+  - Matches customers by normalized phone number; appointment submissions, Vyapar imports, and CRM purchases (`crm_invoices` with `warranty_expires_at`) share a single unified CRM dataset (no separate warranty dataset).
+  - Admins can add customers, log laptop purchases with explicit or auto-computed `warranty_expires_at` dates, track repairs/visits/referrals, and view all warranty statuses in one place.
 - **Interactive Frontend Simulator (`Frontend/`)**:
   - WhatsApp-style bot simulator with message debouncing (800 ms quiet window, 2 s max wait), streaming responses, appointment request form, and business manager UI.
-- **Warranty Reminder Sandbox**:
-  - Manage each customer's device and expiry date, configure a shared reminder schedule, and advance a simulated date to preview the exact customer messages.
-  - The Warranty Lab preview never sends WhatsApp messages or marks reminders sent. The separate scheduled reminder command uses the saved schedule for actual delivery.
+- **Warranty Reminder Overview & 9 AM Daily Cron**:
+  - `fetch_warranty_for_dashboard()` (`Database/warranty_service.py` and `Tools/fetch_warranty.py`) fetches all CRM invoices within the active reminder window (`0` to `max(reminder_days)`, default `10–0` days remaining).
+  - **Live Daily Cron (9:00 AM)**: The Admin API runs a daily 9:00 AM background job (and `python -m Backend.warranty_reminders` can also be invoked manually/externally) that calls `fetch_warranty_for_dashboard()`, sends WhatsApp reminders with interactive buttons for due milestones (`[10, 7, 4, 1, 0]`) not yet sent, marks `last_reminded_milestone` on `crm_invoices`, and records deliveries in `warranty_reminder_logs`.
+  - **Demo Sandbox (`Preview this day`)**: Uses the same `fetch_warranty_for_dashboard()` tool for a simulated date, previews messages in Warranty Lab, and delivers sandbox messages to Bot Simulator inboxes without sending real WhatsApp messages.
+- **Active Templates File (`Backend/active_templates.json`)**:
+  - **All active templates**—including core system templates, broadcast templates (with interactive buttons), and utility/notification templates (appointment confirmation/rejection, review summary, GST invoice confirmation, repair progress/pickup alerts, returning greeting, and quick menus)—are saved and synced in **`Backend/active_templates.json`** (factory defaults in `Backend/default_templates.json`).
+  - **Note**: Ignore any general file line-count limit for `Backend/active_templates.json`, as it intentionally serves as the unified registry for all active bot, broadcast, and utility templates.
 - **Testing & Load Profiling (`Tests/`)**:
   - Unit and streaming tests (with mocked LLM), plus opt-in live RAG evaluation (`Hit Rate@3`), API latency, and concurrency/load profiles.
 
@@ -170,3 +173,18 @@ model has finished generating it. The knowledge-search tool is not an
 inventory checker.
 The RAG/Agent load test uses stored embeddings and a mocked chat model; it does
 not call external AI services.
+
+---
+
+## Known / Repeat Errors
+
+### `Could not reach http://localhost:8001. Check the admin API URL and server.`
+- **Symptoms**: The frontend shows repeated `"Could not reach http://localhost:8001. Check the admin API URL and server."` toasts on Warranty Lab, Broadcasts, or CRM, even when `http://127.0.0.1:8001/docs` loads directly.
+- **Common Causes**:
+  1. **Docker vs. local Python port `8001` conflict**: Docker Desktop (`com.docker.backend` / `wslrelay`) binds `::1:8001` (`localhost`) to a container while a local `uvicorn` process binds `0.0.0.0:8001` (`127.0.0.1`), or the Docker `admin-api` container is running an outdated image.
+  2. **CORS origin mismatch**: `Backend/cors.py` only allows `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:5174`, and `http://127.0.0.1:5174` by default (`FRONTEND_ORIGINS`). Opening the frontend on another port or `file://` triggers a browser CORS block that the UI surfaces as `"Could not reach..."`.
+  3. **`localhost` vs `127.0.0.1` `localStorage` mismatch**: `http://localhost:5173` and `http://127.0.0.1:5173` have separate `localStorage` / `sessionStorage`, so Settings (`Admin API URL` and `ADMIN_API_TOKEN`) must be configured on the exact origin you open.
+- **Workarounds / Checks**:
+  - Run either Docker (`docker compose up -d --build`) **or** local Python (`docker compose down` first), not both on port `8001`.
+  - Open the frontend on `http://localhost:5173` (or add your origin to `FRONTEND_ORIGINS` in `.env`).
+  - Match **Admin API URL** in **Settings** (`http://localhost:8001` or `http://127.0.0.1:8001`) and hard-refresh (`Ctrl + Shift + R`).

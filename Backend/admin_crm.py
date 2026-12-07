@@ -40,6 +40,7 @@ class InvoiceInput(BaseModel):
     gst_amount: float = Field(default=0.0, ge=0)
     total_amount: float = Field(default=0.0, ge=0)
     warranty_months: int | None = Field(default=None, ge=0, le=60)
+    warranty_expires_at: date | str | None = None
     notes: str = Field(default="", max_length=1000)
 
     @model_validator(mode="after")
@@ -61,6 +62,7 @@ class RepairInput(BaseModel):
     repair_date: date | str | None = None
     repaired_at: date | str | None = None
     warranty_months: int | None = Field(default=None, ge=0, le=60)
+    warranty_expires_at: date | str | None = None
     notes: str = Field(default="", max_length=1000)
 
 
@@ -93,16 +95,6 @@ def _require_customer(cursor: object, customer_id: int) -> tuple[str, str | None
     return str(row[0]), row[1]
 
 
-def _sync_warranty(cursor: object, customer_id: int, phone: str, name: str | None, device: str, exp: date) -> None:
-    canon = canonical_whatsapp_phone(phone) or phone
-    cursor.execute(
-        "INSERT INTO user_warranties (phone_number, customer_name, device_model, warranty_expires_at, customer_id) VALUES (%s, %s, %s, %s, %s) "
-        "ON CONFLICT (phone_number) DO UPDATE SET customer_name = COALESCE(NULLIF(EXCLUDED.customer_name, ''), user_warranties.customer_name), "
-        "device_model = EXCLUDED.device_model, warranty_expires_at = EXCLUDED.warranty_expires_at, customer_id = EXCLUDED.customer_id, updated_at = NOW();",
-        (canon, name or "Customer", device, exp, customer_id),
-    )
-
-
 @router.get("/customers")
 def get_crm_customers(conn: Annotated[PgConnection, Depends(get_db_connection)]) -> dict[str, object]:
     """List CRM customer directory with stages, totals, and tags."""
@@ -129,22 +121,21 @@ def add_crm_invoice(customer_id: int, request: InvoiceInput, conn: Annotated[PgC
     """Record a purchase or GST invoice for a customer."""
     inv_date = _parse_date(request.invoice_date) or date.today()
     months = detect_warranty_months(f"{request.item_or_device} {request.notes}", request.warranty_months, request.deal_type)
-    exp_date = add_months(inv_date, months) if months > 0 else None
+    explicit_exp = _parse_date(request.warranty_expires_at, default_today=False)
+    exp_date = explicit_exp if explicit_exp is not None else (add_months(inv_date, months) if months > 0 else None)
     subtotal = round(request.subtotal if request.subtotal is not None else max(0.0, request.total_amount - request.gst_amount), 2)
     total = round(request.total_amount if request.total_amount > 0 else subtotal + request.gst_amount, 2)
     with conn:
         with conn.cursor() as cursor:
-            phone, cust_name = _require_customer(cursor, customer_id)
+            _require_customer(cursor, customer_id)
             cursor.execute(
                 "INSERT INTO crm_invoices (customer_id, invoice_number, invoice_date, deal_type, item_name, subtotal, gst_amount, total_amount, warranty_months, warranty_expires_at, source, notes) "
                 "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'manual', %s) ON CONFLICT (customer_id, invoice_number) WHERE invoice_number <> '' DO UPDATE SET "
                 "invoice_date = EXCLUDED.invoice_date, item_name = EXCLUDED.item_name, subtotal = EXCLUDED.subtotal, gst_amount = EXCLUDED.gst_amount, "
-                "total_amount = EXCLUDED.total_amount, warranty_months = EXCLUDED.warranty_months, warranty_expires_at = EXCLUDED.warranty_expires_at, notes = EXCLUDED.notes RETURNING id;",
+                "total_amount = EXCLUDED.total_amount, warranty_months = EXCLUDED.warranty_months, warranty_expires_at = EXCLUDED.warranty_expires_at, last_reminded_milestone = NULL, notes = EXCLUDED.notes RETURNING id;",
                 (customer_id, request.invoice_number.strip(), inv_date, request.deal_type, request.item_or_device, subtotal, request.gst_amount, total, months, exp_date, request.notes.strip()),
             )
             inv_id = int(cursor.fetchone()[0])
-            if exp_date is not None:
-                _sync_warranty(cursor, customer_id, phone, cust_name, request.item_or_device or "Laptop", exp_date)
             sales_stage, repair_stage = recompute_customer_stages(cursor, customer_id)
     return {"id": inv_id, "customer_id": customer_id, "warranty_expires_at": exp_date.isoformat() if exp_date else None, "sales_stage": sales_stage, "repair_stage": repair_stage}
 
@@ -158,15 +149,13 @@ def add_crm_repair(customer_id: int, request: RepairInput, conn: Annotated[PgCon
     exp_date = add_months(rep_date, months) if months > 0 else None
     with conn:
         with conn.cursor() as cursor:
-            phone, cust_name = _require_customer(cursor, customer_id)
+            _require_customer(cursor, customer_id)
             cursor.execute(
                 "INSERT INTO crm_repairs (customer_id, device_model, issue, status, amount, invoice_number, repaired_at, warranty_months, warranty_expires_at, source, notes) "
                 "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'manual', %s) RETURNING id;",
                 (customer_id, request.device_model.strip(), request.issue.strip(), db_status, request.amount, request.invoice_number.strip(), rep_date, months, exp_date, request.notes.strip()),
             )
             rep_id = int(cursor.fetchone()[0])
-            if exp_date is not None and db_status == "completed":
-                _sync_warranty(cursor, customer_id, phone, cust_name, request.device_model.strip(), exp_date)
             sales_stage, repair_stage = recompute_customer_stages(cursor, customer_id)
     return {"id": rep_id, "customer_id": customer_id, "status": db_status, "sales_stage": sales_stage, "repair_stage": repair_stage}
 

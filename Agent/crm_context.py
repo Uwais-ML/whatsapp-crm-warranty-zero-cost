@@ -1,6 +1,8 @@
 from datetime import date, datetime
 from typing import Any
 
+from Backend.templates_service import render_template
+
 
 def _first_val(mapping: dict[str, Any], keys: tuple[str, ...]) -> Any:
     return next((mapping[k] for k in keys if mapping.get(k) not in (None, "")), None)
@@ -132,28 +134,31 @@ def build_personalized_greeting(
         return None
 
     name = _first_str(profile, ("customer_name",)) or "there"
-    lines: list[str] = [f"Hi {name}, welcome back to Expert IT Solution! 💻"]
+    history_lines: list[str] = []
     if profile.get("last_purchase"):
-        lines.append(f"Last purchase: {_format_purchase_summary(profile['last_purchase'])}")
+        history_lines.append(f"Last purchase: {_format_purchase_summary(profile['last_purchase'])}")
     if profile.get("last_repair"):
-        lines.append(f"Last repair: {_format_repair_summary(profile['last_repair'])}")
+        history_lines.append(f"Last repair: {_format_repair_summary(profile['last_repair'])}")
     if not profile.get("last_purchase") and not profile.get("last_repair") and profile.get("device_model"):
-        lines.append(f"Device on file: {str(profile['device_model']).strip()}")
+        history_lines.append(f"Device on file: {str(profile['device_model']).strip()}")
 
     warranty = _warranty_summary(profile, active_date)
     if warranty is not None:
         status_text, expiry_display = warranty
-        lines.append(f"Warranty status: {status_text} (expires {expiry_display}).")
+        warranty_line = f"Warranty status: {status_text} (expires {expiry_display})."
     else:
-        lines.append("Warranty status: No active warranty on file.")
+        warranty_line = "Warranty status: No active warranty on file."
 
-    lines.append("How can we help you today? Tap an option below or type your question:")
-    buttons = [
-        {"id": "buy_laptop", "title": "💻 Buy a Laptop"},
-        {"id": "repair_service", "title": "🛠️ Repair / Service"},
-        {"id": "inquire", "title": "💬 Inquire"},
-    ]
-    return "\n".join(lines), buttons
+    text, buttons = render_template(
+        "returning_greeting",
+        {
+            "customer_name": name,
+            "history_lines": "\n".join(history_lines),
+            "warranty_line": warranty_line,
+        },
+    )
+    cleaned = "\n".join(line for line in text.splitlines() if line.strip())
+    return cleaned, buttons
 
 
 def validate_crm_lead_args(

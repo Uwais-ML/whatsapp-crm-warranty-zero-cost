@@ -37,16 +37,12 @@ def _make_sync_conn(conv_id: str, bot_auto_reply: bool = True):
             self.queries.append((q, params))
             if "select current_simulated_date" in q:
                 self.row = (date(2026, 12, 7),)
-            elif "customer_id from user_warranties" in q:
-                self.rows = [("919820445566", "Priya", "Dell 5420", date(2026, 12, 20), 1)]
-                self.row = ("919820445566", "Priya", "Dell 5420", date(2026, 12, 20), 1)
-            elif "from user_warranties" in q:
-                self.rows = [("919820445566", "Priya", "Dell 5420", date(2026, 12, 20))]
-                self.row = ("919820445566", "Priya", "Dell 5420", date(2026, 12, 20))
             elif "from customers where id" in q:
                 self.row = (1, "919820445566", "919820445566", "Priya", "closed", "none", bot_auto_reply)
+            elif "from customers as c" in q:
+                self.rows = [(1, "919820445566", "919820445566", "Priya", "closed", "none", bot_auto_reply, now_dt, "Dell 5420", date(2026, 12, 20), None, None)]
             elif "from customers" in q:
-                self.rows = [(1, "919820445566", "919820445566", "Priya", "closed", "none", bot_auto_reply, now_dt)]
+                self.rows = [(1, "919820445566", "919820445566", "Priya", "closed", "none", bot_auto_reply)]
                 self.row = (1, "919820445566", "919820445566", "Priya", "closed", "none", bot_auto_reply)
             elif "from crm_invoices" in q:
                 self.row = (10, "INV-1", date(2026, 6, 20), "Dell 5420", 33040.0, 6, date(2026, 12, 20))

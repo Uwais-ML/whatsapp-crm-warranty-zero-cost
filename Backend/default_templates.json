@@ -42,5 +42,144 @@
     "buttons": [],
     "placeholders": ["customer_name", "device_model", "expiry"],
     "is_system": true
+  },
+  "returning_greeting": {
+    "template_key": "returning_greeting",
+    "name": "Returning Customer Greeting",
+    "category": "utility",
+    "description": "Personalized welcome menu sent to returning CRM customers with purchase, repair, and warranty details.",
+    "body": "Hi {customer_name}, welcome back to Expert IT Solution! 💻\n{history_lines}\n{warranty_line}\nHow can we help you today? Tap an option below or type your question:",
+    "buttons": [
+      {"id": "buy_laptop", "title": "💻 Buy a Laptop"},
+      {"id": "repair_service", "title": "🛠️ Repair / Service"},
+      {"id": "inquire", "title": "💬 Inquire"}
+    ],
+    "placeholders": ["customer_name", "history_lines", "warranty_line"],
+    "is_system": true
+  },
+  "buy_laptop_menu": {
+    "template_key": "buy_laptop_menu",
+    "name": "Buy a Laptop Menu",
+    "category": "utility",
+    "description": "Budget selector quick replies shown when a customer taps Buy a Laptop.",
+    "body": "Great! Select your budget range below, or type your preferred specs (e.g. \"Core i5 16GB RAM\", \"Dell Touch\", or \"MacBook\"):",
+    "buttons": [
+      {"id": "budget_13_20", "title": "₹13k – ₹20k"},
+      {"id": "budget_20_30", "title": "₹20k – ₹30k"},
+      {"id": "budget_30_40", "title": "₹30k – ₹40k"}
+    ],
+    "placeholders": [],
+    "is_system": true
+  },
+  "inquire_menu": {
+    "template_key": "inquire_menu",
+    "name": "Inquire Menu",
+    "category": "utility",
+    "description": "Quick options menu shown when a customer taps Inquire.",
+    "body": "Sure! What would you like to inquire about? Tap an option below or type your question:",
+    "buttons": [
+      {"id": "inquire_hours", "title": "🕒 Shop Hours"},
+      {"id": "inquire_offers", "title": "🎁 Live Offers"},
+      {"id": "inquire_status", "title": "🔍 Repair Status"}
+    ],
+    "placeholders": [],
+    "is_system": true
+  },
+  "appointment_summary": {
+    "template_key": "appointment_summary",
+    "name": "Appointment Review Summary",
+    "category": "utility",
+    "description": "Confirmation prompt shown before submitting an appointment request.",
+    "body": "Please review this appointment request:\nName: {customer_name}\nPhone: {phone}\nLaptop: {laptop_model}\nIssue: {issue}\nPreferred date: {display_date}\nPreferred time: {display_time}\nNothing has been submitted yet. Reply 'yes' to submit, 'edit' to change details, or 'no' to cancel.",
+    "buttons": [
+      {"id": "confirm_appointment", "title": "✅ Yes, Confirm"},
+      {"id": "edit_appointment", "title": "✏️ Edit"},
+      {"id": "cancel_appointment", "title": "❌ Cancel"}
+    ],
+    "placeholders": ["customer_name", "phone", "laptop_model", "issue", "display_date", "display_time"],
+    "is_system": true
+  },
+  "appointment_edit_prompt": {
+    "template_key": "appointment_edit_prompt",
+    "name": "Appointment Edit Prompt",
+    "category": "utility",
+    "description": "Prompt sent when a customer taps Edit on a pending appointment summary.",
+    "body": "Sure — what would you like to change? Reply with a new time (e.g. '6 pm'), date (e.g. 'tomorrow'), 'laptop: ...', or 'issue: ...' — or tap Cancel.",
+    "buttons": [
+      {"id": "confirm_appointment", "title": "✅ Yes, Confirm"},
+      {"id": "cancel_appointment", "title": "❌ Cancel"}
+    ],
+    "placeholders": [],
+    "is_system": true
+  },
+  "appointment_submitted": {
+    "template_key": "appointment_submitted",
+    "name": "Appointment Request Submitted",
+    "category": "utility",
+    "description": "Confirmation sent when a customer confirms an appointment request.",
+    "body": "Appointment request #{appointment_id} was submitted. The shop must confirm the requested time.",
+    "buttons": [],
+    "placeholders": ["appointment_id"],
+    "is_system": true
+  },
+  "appointment_canceled": {
+    "template_key": "appointment_canceled",
+    "name": "Appointment Request Canceled",
+    "category": "utility",
+    "description": "Message sent when a customer cancels a pending appointment request.",
+    "body": "The appointment request was canceled. Nothing was submitted.",
+    "buttons": [],
+    "placeholders": [],
+    "is_system": true
+  },
+  "appointment_confirmed": {
+    "template_key": "appointment_confirmed",
+    "name": "Appointment Confirmed (Admin)",
+    "category": "utility",
+    "description": "Utility notification sent when the shop confirms an appointment.",
+    "body": "Hi {customer_name}, your appointment #{appointment_id} for {laptop_model} on {date_str} at {time_str} has been confirmed! See you then.",
+    "buttons": [],
+    "placeholders": ["customer_name", "appointment_id", "laptop_model", "date_str", "time_str"],
+    "is_system": true
+  },
+  "appointment_rejected": {
+    "template_key": "appointment_rejected",
+    "name": "Appointment Rejected (Admin)",
+    "category": "utility",
+    "description": "Utility notification sent when the shop cannot confirm an appointment slot.",
+    "body": "Hi {customer_name}, unfortunately your appointment #{appointment_id} for {laptop_model} on {date_str} at {time_str} could not be confirmed. Please reply to pick another time.",
+    "buttons": [],
+    "placeholders": ["customer_name", "appointment_id", "laptop_model", "date_str", "time_str"],
+    "is_system": true
+  },
+  "gst_invoice_confirmation": {
+    "template_key": "gst_invoice_confirmation",
+    "name": "GST Invoice Confirmation",
+    "category": "utility",
+    "description": "Utility notification sent when a Vyapar GST invoice is confirmed in CRM.",
+    "body": "Thank you {customer_name}! Your Expert IT Solution GST invoice {invoice_number} for {item_or_device} (₹{total_formatted}) is confirmed.{expiry_sentence}",
+    "buttons": [],
+    "placeholders": ["customer_name", "invoice_number", "item_or_device", "total_formatted", "expiry_sentence"],
+    "is_system": true
+  },
+  "repair_status_completed": {
+    "template_key": "repair_status_completed",
+    "name": "Repair Complete Pickup Notice",
+    "category": "utility",
+    "description": "Utility notification sent when a customer repair reaches 100% completion.",
+    "body": "Hey {customer_name}, your {device_model} repair is complete (100%)! Please come and pick it up at {pickup_time}.",
+    "buttons": [],
+    "placeholders": ["customer_name", "device_model", "pickup_time"],
+    "is_system": true
+  },
+  "repair_status_progress": {
+    "template_key": "repair_status_progress",
+    "name": "Repair Progress Update",
+    "category": "utility",
+    "description": "Utility notification sent when a customer repair progress percentage is updated.",
+    "body": "Update for {customer_name}: your {device_model} repair is currently {progress_pct}% complete.",
+    "buttons": [],
+    "placeholders": ["customer_name", "device_model", "progress_pct"],
+    "is_system": true
   }
 }

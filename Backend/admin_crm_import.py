@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from Backend.auth import require_admin
 from Backend.database import get_db_connection
+from Backend.templates_service import render_template
 from Backend.vyapar_excel_import import generate_sample_csv, import_vyapar_rows, parse_vyapar_file
 from Backend.vyapar_pdf_parser import parse_vyapar_gst_pdf, sample_gst_pdf_payload
 from Backend.warranty_reminders import send_whatsapp_message
@@ -140,18 +141,22 @@ def confirm_gst_pdf(
                     "device_model = EXCLUDED.device_model, amount = EXCLUDED.amount, repaired_at = EXCLUDED.repaired_at, warranty_months = EXCLUDED.warranty_months, warranty_expires_at = EXCLUDED.warranty_expires_at, notes = EXCLUDED.notes;",
                     (cid, request.item_or_device.strip(), request.notes.strip() or "GST Repair", total, inv_no, inv_date, months, exp_date, request.notes.strip()),
                 )
-            if exp_date is not None:
-                cursor.execute(
-                    "INSERT INTO user_warranties (phone_number, customer_name, device_model, warranty_expires_at, customer_id) VALUES (%s, %s, %s, %s, %s) "
-                    "ON CONFLICT (phone_number) DO UPDATE SET customer_name = EXCLUDED.customer_name, device_model = EXCLUDED.device_model, warranty_expires_at = EXCLUDED.warranty_expires_at, customer_id = EXCLUDED.customer_id, updated_at = NOW();",
-                    (canon, request.customer_name.strip(), request.item_or_device.strip(), exp_date, cid),
-                )
             sales_stage, repair_stage = recompute_customer_stages(cursor, cid)
 
     whatsapp_sent = False
     if request.send_whatsapp:
         exp_txt = f" Warranty valid until {exp_date.strftime('%d/%m/%Y')}." if exp_date else ""
-        msg = f"Thank you {request.customer_name.strip()}! Your Expert IT Solution GST invoice {inv_no or ''} for {request.item_or_device.strip()} (₹{total:,.0f}) is confirmed.{exp_txt}".strip()
+        msg, _ = render_template(
+            "gst_invoice_confirmation",
+            {
+                "customer_name": request.customer_name.strip(),
+                "invoice_number": inv_no,
+                "item_or_device": request.item_or_device.strip(),
+                "total_formatted": f"{total:,.0f}",
+                "expiry_sentence": exp_txt,
+            },
+        )
+        msg = " ".join(msg.split())
         conv_id = str(uuid5(NAMESPACE_URL, f"whatsapp:{canon}"))
         entry = {"id": str(uuid4()), "role": "assistant", "content": msg, "sender": "bot", "channel": "whatsapp", "timestamp": datetime.now(timezone.utc).isoformat()}
         with conn:

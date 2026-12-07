@@ -10,7 +10,7 @@ const DAYS = [
 
 const state = {
   page: "overview",
-  publicUrl: localStorage.getItem("repairPublicApiUrl") || (window.location.port === "5173" ? "http://localhost:8000" : window.location.origin),
+  publicUrl: localStorage.getItem("repairPublicApiUrl") || (["5173", "5174"].includes(window.location.port) ? "http://localhost:8000" : window.location.origin),
   adminUrl: localStorage.getItem("repairAdminApiUrl") || "http://localhost:8001",
   adminToken: sessionStorage.getItem("repairAdminToken") || "",
   offers: [],
@@ -32,6 +32,7 @@ const state = {
   broadcastAudience: [],
   broadcastSelectedPhones: new Set(),
   broadcastHistory: [],
+  broadcastButtons: [],
   welcomeTemplate: null,
 };
 sessionStorage.setItem("repairConversationId", state.conversationId);
@@ -93,6 +94,7 @@ function setPage(page) {
     broadcasts: "Broadcasts",
   })[page] || "Overview";
   if (page === "catalog") loadCatalog();
+  if (page === "appointments" || page === "business") loadAdminAppointments();
   if (page === "simulator") loadSimulatorCustomers();
   if (page === "broadcasts") loadBroadcastsData();
   window.dispatchEvent(new CustomEvent("app:page-change", { detail: { page } }));
@@ -357,6 +359,9 @@ async function renderSimulatorWelcome(container, prefix = "", welcomeData = null
 function handleQuickReplyAction(actionId, label) {
   const knownActionIds = new Set([
     "schedule_checkup",
+    "confirm_appointment",
+    "edit_appointment",
+    "cancel_appointment",
     "buy_laptop",
     "repair_service",
     "inquire",
@@ -469,7 +474,6 @@ function renderBusinessData() {
   renderOffers();
   renderTodaySummary(today);
   renderWeekStrip();
-  renderHoursEditor();
 }
 
 function renderTodaySummary(today) {
@@ -532,22 +536,6 @@ function renderWeekStrip() {
       ? `${formatTime(day.opening_time)} – ${formatTime(day.closing_time)}`
       : "Not set";
     return `<div class="week-day${key === today ? " today" : ""}"><strong>${short}</strong><span>${escapeHtml(hours)}</span></div>`;
-  }).join("");
-}
-
-function renderHoursEditor() {
-  $("#hoursEditor").innerHTML = DAYS.map(([key, short]) => {
-    const day = state.schedule?.[key] || {};
-    const open = String(day.opening_time || "").slice(0, 5);
-    const close = String(day.closing_time || "").slice(0, 5);
-    const closed = Boolean(day.closed);
-    return `<div class="hours-row" data-hours-day="${key}">
-      <strong>${short}</strong>
-      <label class="closed-toggle"><input type="checkbox" data-closed ${closed ? "checked" : ""} /><span>Closed</span></label>
-      <label class="time-field"><span class="sr-only">${short} opening time</span><input type="time" data-open value="${open}" ${closed ? "disabled" : ""} /></label>
-      <span class="hours-dash">to</span>
-      <label class="time-field"><span class="sr-only">${short} closing time</span><input type="time" data-close value="${close}" ${closed ? "disabled" : ""} /></label>
-    </div>`;
   }).join("");
 }
 
@@ -641,44 +629,6 @@ async function saveToday(event) {
     }, true);
     renderBusinessData();
     setToast("Today’s business information saved.");
-  } catch (error) {
-    setToast(error.message, "error");
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-async function saveHours(event) {
-  event.preventDefault();
-  const schedule = {};
-  for (const [key] of DAYS) {
-    const row = $(`[data-hours-day="${key}"]`);
-    const closed = $("[data-closed]", row).checked;
-    const openingTime = $("[data-open]", row).value;
-    const closingTime = $("[data-close]", row).value;
-    if (!closed && (!openingTime || !closingTime)) {
-      setToast(`Set opening and closing times for ${key}, or mark it closed.`, "error");
-      return;
-    }
-    if (!closed && closingTime <= openingTime) {
-      setToast(`Closing time must be later than opening time on ${key}.`, "error");
-      return;
-    }
-    schedule[key] = closed
-      ? { closed: true, opening_time: null, closing_time: null }
-      : { closed: false, opening_time: openingTime, closing_time: closingTime };
-  }
-
-  const submit = $('button[type="submit"]', event.currentTarget);
-  submit.disabled = true;
-  try {
-    const result = await apiRequest(state.adminUrl, "/admin/working-hours", {
-      method: "PUT",
-      body: JSON.stringify({ schedule }),
-    }, true);
-    state.schedule = result.schedule || schedule;
-    renderBusinessData();
-    setToast("Weekly working hours saved.");
   } catch (error) {
     setToast(error.message, "error");
   } finally {
@@ -879,6 +829,17 @@ function initializeEventHandlers() {
       return;
     }
 
+    const apptChatBtn = event.target.closest("[data-appt-chat-phone]");
+    if (apptChatBtn) {
+      window.dispatchEvent(new CustomEvent("app:open-owner-chat", {
+        detail: {
+          phone: apptChatBtn.dataset.apptChatPhone || "",
+          name: apptChatBtn.dataset.apptChatName || "",
+        },
+      }));
+      return;
+    }
+
     const action = event.target.closest("[data-action]")?.dataset.action;
     if (!action) return;
     if (action === "settings") openSettings();
@@ -937,7 +898,6 @@ function initializeEventHandlers() {
       $("#todayClose").value = "";
     }
   });
-  $("#hoursForm").addEventListener("submit", saveHours);
   $("#appointmentForm").addEventListener("submit", submitAppointment);
   $("#appointmentForm input[name='preferred_date']").min = currentDateInputValue();
   $("#catalogSearch")?.addEventListener("input", renderCatalogTable);
@@ -973,10 +933,36 @@ function initializeEventHandlers() {
   });
 }
 
+function formatAppointmentDate(isoDate) {
+  if (!isoDate) return "—";
+  const parts = String(isoDate).slice(0, 10).split("-");
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : isoDate;
+}
+
+function updatePendingAppointmentAlerts(items) {
+  const pending = items.filter((item) => item.status === "requested" || item.status === "pending");
+  const navCount = $("#navAppointmentsCount");
+  if (navCount) navCount.textContent = String(pending.length);
+  const inboxCount = $("#appointmentsInboxCount");
+  if (inboxCount) inboxCount.textContent = String(items.length);
+
+  const alertBox = $("#businessPendingAppointmentsAlert");
+  const alertText = $("#businessPendingAppointmentsText");
+  if (!alertBox || !alertText) return;
+  if (!pending.length) {
+    alertBox.classList.add("hidden");
+    return;
+  }
+  const latest = pending[0];
+  alertText.innerHTML = `<strong>${pending.length} pending appointment request${pending.length === 1 ? "" : "s"}</strong> waiting for confirmation — latest: ${escapeHtml(latest.customer_name)} (${escapeHtml(latest.laptop_model)}) on ${escapeHtml(formatAppointmentDate(latest.preferred_date))} at ${escapeHtml(formatTime(latest.preferred_time))}.`;
+  alertBox.classList.remove("hidden");
+}
+
 async function loadAdminAppointments() {
   const container = document.getElementById("adminAppointmentsList");
   if (!container) return;
   if (!state.adminToken) {
+    updatePendingAppointmentAlerts([]);
     container.innerHTML = '<p class="muted small-text">Enter Admin API token in Settings to view requests.</p>';
     return;
   }
@@ -984,42 +970,69 @@ async function loadAdminAppointments() {
     const items = await apiRequest(state.adminUrl, "/admin/appointments", {
       headers: { Authorization: `Bearer ${state.adminToken}` },
     });
+    updatePendingAppointmentAlerts(items);
     if (!items.length) {
       container.innerHTML = '<p class="muted small-text">No appointment requests yet.</p>';
       return;
     }
     container.innerHTML = items
-      .map(
-        (item) => `
+      .map((item) => {
+        const isPending = item.status === "requested" || item.status === "pending";
+        const statusTagClass = item.status === "confirmed"
+          ? "neutral-tag"
+          : item.status === "rejected"
+            ? "demo-tag"
+            : "soon-tag";
+        const actions = isPending
+          ? `<div style="display:flex; gap:8px; margin-top:10px;">
+              <button class="button button-primary button-small" type="button" onclick="updateAppointmentStatus(${item.id}, 'confirmed')">Confirm appointment</button>
+              <button class="button button-secondary button-small" type="button" data-appt-chat-phone="${escapeHtml(item.phone_number || "")}" data-appt-chat-name="${escapeHtml(item.customer_name || "")}">Chat</button>
+            </div>`
+          : `<div style="display:flex; gap:8px; margin-top:10px;">
+              <button class="button button-secondary button-small" type="button" data-appt-chat-phone="${escapeHtml(item.phone_number || "")}" data-appt-chat-name="${escapeHtml(item.customer_name || "")}">Chat</button>
+            </div>`;
+        return `
       <div class="offer-card" style="margin-bottom: 10px;">
-        <div>
-          <strong>#${item.id} · ${item.customer_name}</strong> (${item.phone_number})<br/>
-          <span class="small-text muted">${item.laptop_model} — ${item.issue_description}</span><br/>
-          <span class="small-text">📅 ${item.preferred_date} at ${item.preferred_time} · <strong>${item.status}</strong></span>
+        <div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start;">
+          <strong>#${item.id} · ${escapeHtml(item.customer_name)} (${escapeHtml(item.phone_number)})</strong>
+          <span class="status-tag ${statusTagClass}">${escapeHtml(item.status)}</span>
         </div>
-        <div style="display:flex; gap:6px; margin-top:8px;">
-          <button class="button button-primary" type="button" onclick="updateAppointmentStatus(${item.id}, 'confirmed')">Accept</button>
-          <button class="button button-ghost" type="button" onclick="updateAppointmentStatus(${item.id}, 'rejected')">Reject</button>
-        </div>
-      </div>`
-      )
+        <div class="small-text muted" style="margin-top:4px;">${escapeHtml(item.laptop_model)} — ${escapeHtml(item.issue_description)}</div>
+        <div class="small-text" style="margin-top:4px;">📅 ${escapeHtml(formatAppointmentDate(item.preferred_date))} at ${escapeHtml(formatTime(item.preferred_time))}</div>
+        ${actions}
+      </div>`;
+      })
       .join("");
   } catch (err) {
-    container.innerHTML = `<p class="muted small-text">Could not load appointments: ${err.message}</p>`;
+    container.innerHTML = `<p class="muted small-text">Could not load appointments: ${escapeHtml(err.message)}</p>`;
   }
 }
 
 async function updateAppointmentStatus(id, status) {
-  await apiRequest(state.adminUrl, `/admin/appointments/${id}`, {
-    method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${state.adminToken}`,
-    },
-    body: JSON.stringify({ status }),
-  });
-  await loadAdminAppointments();
-  window.dispatchEvent(new CustomEvent("app:refresh-crm", { detail: { showMessage: false } }));
+  try {
+    const result = await apiRequest(state.adminUrl, `/admin/appointments/${id}`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${state.adminToken}`,
+      },
+      body: JSON.stringify({ status }),
+    });
+    setToast(
+      status === "confirmed"
+        ? `Appointment #${id} confirmed & customer notified!`
+        : `Appointment #${id} marked as ${status}.`,
+    );
+    await loadAdminAppointments();
+    window.dispatchEvent(new CustomEvent("app:refresh-crm", { detail: { showMessage: false } }));
+    try {
+      const ch = new BroadcastChannel("expert_it_chat_sync");
+      ch.postMessage({ type: "thread_updated", id, status, notification: result?.notification_message || "" });
+      ch.close();
+    } catch {}
+  } catch (err) {
+    setToast(err.message, "error");
+  }
 }
 
 window.updateAppointmentStatus = updateAppointmentStatus;
@@ -1210,6 +1223,25 @@ async function deleteActiveTemplate() {
   }
 }
 
+function renderBroadcastButtonsEditor() {
+  const container = $("#broadcastButtonsPreview");
+  if (!container) return;
+  const buttons = state.broadcastButtons || [];
+  if (!buttons.length) {
+    container.innerHTML = '<p class="muted small-text" style="margin:0;">No interactive buttons attached to this broadcast.</p>';
+  } else {
+    container.innerHTML = buttons.map((btn, index) => `
+      <div class="btn-editor-row" data-broadcast-btn-index="${index}">
+        <input type="text" data-broadcast-btn-field="id" maxlength="64" value="${escapeHtml(btn.id || "")}" placeholder="Button ID (e.g. schedule_checkup)" />
+        <input type="text" data-broadcast-btn-field="title" maxlength="40" value="${escapeHtml(btn.title || "")}" placeholder="Button label (e.g. 📅 Schedule)" />
+        <button type="button" class="small-action" data-remove-broadcast-btn="${index}">Remove</button>
+      </div>
+    `).join("");
+  }
+  const addBtn = $("#addBroadcastButtonBtn");
+  if (addBtn) addBtn.disabled = buttons.length >= 3;
+}
+
 function syncBroadcastBodyFromSelectedTemplate() {
   const key = $("#broadcastTemplateSelect")?.value;
   const tpl = state.templates.find((item) => item.template_key === key);
@@ -1217,6 +1249,8 @@ function syncBroadcastBodyFromSelectedTemplate() {
   if (tpl && bodyEl) {
     bodyEl.value = tpl.body || "";
   }
+  state.broadcastButtons = (tpl?.buttons || []).map((b) => ({ id: b.id || "", title: b.title || "" }));
+  renderBroadcastButtonsEditor();
 }
 
 function matchedAudienceForSegment() {
@@ -1286,12 +1320,16 @@ function renderBroadcastHistory() {
       item.whatsapp_sent ? `${item.whatsapp_sent} WhatsApp sent` : "",
       item.whatsapp_failed ? `${item.whatsapp_failed} failed` : "",
     ].filter(Boolean).join(" · ") || `${item.recipient_count} processed`;
+    const btns = Array.isArray(item.buttons) && item.buttons.length
+      ? `<div class="wa-quick-buttons" style="margin-top:6px;">${item.buttons.map((b) => `<span class="wa-quick-btn" style="cursor:default;">${escapeHtml(b.title || b.id || "")}</span>`).join("")}</div>`
+      : "";
     return `<article class="broadcast-history-item">
       <div class="broadcast-history-top">
         <strong>${escapeHtml(item.template_name)}</strong>
         <span class="status-tag neutral-tag">${escapeHtml(item.channel)}</span>
       </div>
       <div class="broadcast-history-meta">Segment: ${escapeHtml(item.segment)} · ${escapeHtml(stats)}</div>
+      ${btns}
       <div class="broadcast-history-meta">${escapeHtml(when)}</div>
     </article>`;
   }).join("");
@@ -1315,6 +1353,9 @@ async function sendBroadcast(event) {
   if ((channel === "whatsapp" || channel === "both") && !window.confirm("Send this broadcast via WhatsApp to the selected customers?")) {
     return;
   }
+  const buttons = (state.broadcastButtons || [])
+    .map((b) => ({ id: (b.id || "").trim(), title: (b.title || "").trim() }))
+    .filter((b) => b.id && b.title);
   const btn = $("#sendBroadcastBtn");
   btn.disabled = true;
   try {
@@ -1326,9 +1367,11 @@ async function sendBroadcast(event) {
         channel,
         phone_numbers: phoneNumbers,
         custom_body: customBody || null,
+        buttons,
       }),
     }, true);
     setToast(`Broadcast delivered to ${result.recipient_count} recipient(s).`);
+    window.dispatchEvent(new CustomEvent("app:simulator-updated", { detail: { broadcast: true } }));
     await loadBroadcastsData();
   } catch (error) {
     setToast(error.message, "error");
@@ -1395,6 +1438,12 @@ document.addEventListener("click", (event) => {
     renderTemplateButtonsEditor();
     renderTemplateLivePreview();
   }
+  const removeBroadcastBtn = event.target.closest("[data-remove-broadcast-btn]");
+  if (removeBroadcastBtn) {
+    const idx = Number(removeBroadcastBtn.dataset.removeBroadcastBtn);
+    state.broadcastButtons.splice(idx, 1);
+    renderBroadcastButtonsEditor();
+  }
 });
 
 $("#addTemplateButtonBtn")?.addEventListener("click", () => {
@@ -1403,6 +1452,21 @@ $("#addTemplateButtonBtn")?.addEventListener("click", () => {
   state.templateEditorButtons.push({ id: `action_${idx}`, title: "Button" });
   renderTemplateButtonsEditor();
   renderTemplateLivePreview();
+});
+$("#addBroadcastButtonBtn")?.addEventListener("click", () => {
+  if (state.broadcastButtons.length >= 3) return;
+  const idx = state.broadcastButtons.length + 1;
+  state.broadcastButtons.push({ id: `action_${idx}`, title: "Button" });
+  renderBroadcastButtonsEditor();
+});
+$("#broadcastButtonsPreview")?.addEventListener("input", (event) => {
+  const row = event.target.closest("[data-broadcast-btn-index]");
+  if (!row) return;
+  const idx = Number(row.dataset.broadcastBtnIndex);
+  const field = event.target.dataset.broadcastBtnField;
+  if (field && state.broadcastButtons[idx]) {
+    state.broadcastButtons[idx][field] = event.target.value;
+  }
 });
 $("#templateButtonsEditor")?.addEventListener("input", (event) => {
   const row = event.target.closest("[data-btn-index]");

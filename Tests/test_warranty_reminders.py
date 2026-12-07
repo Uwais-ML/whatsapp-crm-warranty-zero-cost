@@ -13,10 +13,10 @@ from Tests.whatsapp_sandbox import WhatsAppSandbox
 
 
 class FakeWarrantyStore:
-    def __init__(self, warranties: list[dict[str, object]] | None = None):
-        self.warranties = {
-            warranty["phone_number"]: warranty for warranty in warranties or []
-        }
+    def __init__(self, invoices: list[dict[str, object]] | None = None):
+        self.invoices = list(invoices or [])
+        self.customers: dict[str, dict[str, object]] = {}
+        self.repairs: list[dict[str, object]] = []
         self.reminder_days = (10, 7, 4, 1)
 
     def connect(self, _database_url: str):
@@ -53,56 +53,75 @@ class FakeWarrantyCursor:
         return None
 
     def execute(self, query: str, params: tuple[object, ...] | None = None) -> None:
-        normalized_query = " ".join(query.split()).lower()
-        if normalized_query.startswith("create table") or normalized_query.startswith("alter table"):
+        q = " ".join(query.split()).lower()
+        if q.startswith("create table") or q.startswith("alter table") or q.startswith("create index"):
             return
-        if normalized_query.startswith("insert into warranty_reminder_settings"):
+        if q.startswith("insert into warranty_reminder_settings"):
             return
-        if normalized_query.startswith("select reminder_days"):
+        if q.startswith("select reminder_days"):
             self.row = (self.store.reminder_days,)
             return
-        if normalized_query.startswith("select phone_number"):
-            assert "last_reminded_milestone != %s" in normalized_query
-            target_date, milestone = params or (None, None)
+        if "from crm_invoices as i join customers as c" in q and "between %s and %s" in q:
+            start_d, end_d = params
             self.rows = [
                 (
-                    warranty["phone_number"],
-                    warranty["customer_name"],
-                    warranty["device_model"],
-                    warranty["warranty_expires_at"],
+                    inv["invoice_id"],
+                    inv.get("customer_id", 1),
+                    inv["phone_number"],
+                    inv["phone_number"],
+                    inv["customer_name"],
+                    inv.get("invoice_number", ""),
+                    inv["device_model"],
+                    inv["warranty_expires_at"],
+                    inv.get("last_reminded_milestone"),
                 )
-                for warranty in self.store.warranties.values()
-                if warranty["warranty_expires_at"] == target_date
-                and warranty["last_reminded_milestone"] != milestone
+                for inv in self.store.invoices
+                if inv["warranty_expires_at"] is not None
+                and start_d <= inv["warranty_expires_at"] <= end_d
             ]
             return
-        if normalized_query.startswith("update user_warranties"):
-            milestone, phone_number = params or (None, None)
-            self.store.warranties[phone_number]["last_reminded_milestone"] = milestone
+        if q.startswith("update crm_invoices set last_reminded_milestone"):
+            milestone, inv_id = params
+            for inv in self.store.invoices:
+                if inv["invoice_id"] == inv_id:
+                    inv["last_reminded_milestone"] = milestone
             return
-        if normalized_query.startswith("insert into user_warranties"):
-            phone, name, device, progress, repair_status, pickup_time = params or (
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
+        if q.startswith("update crm_invoices as i set last_reminded_milestone"):
+            milestone = params[0]
+            for inv in self.store.invoices:
+                inv["last_reminded_milestone"] = milestone
+            return
+        if "select id, customer_name from customers" in q:
+            self.row = None
+            return
+        if q.startswith("insert into customers"):
+            canon, _, name = params
+            self.store.customers[canon] = {"id": 1, "phone": canon, "customer_name": name}
+            self.row = (1, name)
+            return
+        if "select id from crm_repairs" in q:
+            self.row = (len(self.store.repairs),) if self.store.repairs else None
+            return
+        if q.startswith("insert into crm_repairs"):
+            _, device, status, pct, pickup = params
+            self.store.repairs.append(
+                {
+                    "device_model": device,
+                    "repair_progress_pct": pct,
+                    "status": status,
+                    "pickup_time": pickup,
+                }
             )
-            previous = self.store.warranties.get(phone, {})
-            saved_pickup = pickup_time or previous.get("pickup_time")
-            self.store.warranties[phone] = {
-                **previous,
-                "phone_number": phone,
-                "customer_name": name,
-                "device_model": device,
-                "repair_progress_pct": progress,
-                "repair_status": repair_status,
-                "pickup_time": saved_pickup,
-            }
-            self.row = (name, device, progress, repair_status, saved_pickup)
+            self.row = (device, pct, status, pickup)
             return
-        raise AssertionError(f"Unexpected warranty SQL: {normalized_query}")
+        if q.startswith("update crm_repairs"):
+            device, status, pct, pickup, _ = params
+            prev = self.store.repairs[-1]
+            saved_pickup = pickup or prev.get("pickup_time")
+            prev.update({"device_model": device, "status": status, "repair_progress_pct": pct, "pickup_time": saved_pickup})
+            self.row = (device, pct, status, saved_pickup)
+            return
+        raise AssertionError(f"Unexpected warranty SQL: {q}")
 
     def fetchall(self) -> list[tuple[object, ...]]:
         return self.rows
@@ -124,6 +143,8 @@ def test_warranty_reminders_send_every_three_days_only(monkeypatch):
     store = FakeWarrantyStore(
         [
             {
+                "invoice_id": 101,
+                "customer_id": 1,
                 "phone_number": "12025550147",
                 "customer_name": "Asha",
                 "device_model": "ThinkPad",
@@ -147,21 +168,19 @@ def test_warranty_reminders_send_every_three_days_only(monkeypatch):
         _configure_sandbox(monkeypatch, sandbox)
         for days_remaining in range(10, -1, -1):
             current_day["value"] = expiration - timedelta(days=days_remaining)
-            expected_count = 1 if days_remaining in (10, 7, 4, 1) else 0
+            expected_count = 1 if days_remaining in (10, 7, 4, 1, 0) else 0
             assert warranty_reminders.run_warranty_reminder_check() == expected_count
             if expected_count:
                 assert warranty_reminders.run_warranty_reminder_check() == 0
 
-    assert [
-        message["text"].split(" due in ", 1)[1].split(" (expires", 1)[0]
-        for message in sandbox.messages
-    ] == ["10 days", "7 days", "4 days", "1 day"]
-    assert [message["to"] for message in sandbox.messages] == ["12025550147"] * 4
-    assert store.warranties["12025550147"]["last_reminded_milestone"] == 1
+    assert len(sandbox.messages) == 5
+    assert [message["to"] for message in sandbox.messages] == ["12025550147"] * 5
+    assert store.invoices[0]["last_reminded_milestone"] == 0
 
 
 def test_dry_run_does_not_mark_a_warranty_reminder_sent(monkeypatch, capsys):
     due_user = {
+        "invoice_id": 101,
         "phone_number": "12025550147",
         "customer_name": "Asha",
         "device_model": "ThinkPad",
@@ -177,7 +196,7 @@ def test_dry_run_does_not_mark_a_warranty_reminder_sent(monkeypatch, capsys):
     monkeypatch.setattr(
         warranty_reminders,
         "mark_reminder_sent",
-        lambda phone_number, days: marked.append((phone_number, days)),
+        lambda phone_number, days, **kw: marked.append((phone_number, days)),
     )
 
     assert warranty_reminders.run_warranty_reminder_check() == 0
@@ -324,7 +343,7 @@ def test_whatsapp_provider_routes_scheduled_reminders_to_twilio(monkeypatch):
     monkeypatch.setattr(
         warranty_reminders,
         "send_twilio_whatsapp_message",
-        lambda phone_number, text: sent.append((phone_number, text)) or "SM-test",
+        lambda phone_number, text, **kw: sent.append((phone_number, text)) or "SM-test",
     )
 
     assert warranty_reminders.send_whatsapp_message("14155550101", "Test message")
@@ -333,6 +352,7 @@ def test_whatsapp_provider_routes_scheduled_reminders_to_twilio(monkeypatch):
 
 def test_warranty_provider_override_does_not_change_other_message_provider(monkeypatch):
     due_user = {
+        "invoice_id": 101,
         "phone_number": "14155550101",
         "customer_name": "Asha",
         "device_model": "ThinkPad",
@@ -351,12 +371,12 @@ def test_warranty_provider_override_does_not_change_other_message_provider(monke
     monkeypatch.setattr(
         warranty_reminders,
         "send_twilio_whatsapp_message",
-        lambda phone_number, text: sent.append((phone_number, text)) or "SM-test",
+        lambda phone_number, text, **kw: sent.append((phone_number, text)) or "SM-test",
     )
     monkeypatch.setattr(
         warranty_reminders,
         "mark_reminder_sent",
-        lambda phone_number, days: marked.append((phone_number, days)),
+        lambda phone_number, days, **kw: marked.append((phone_number, days)),
     )
 
     assert warranty_reminders.run_warranty_reminder_check() == 1
