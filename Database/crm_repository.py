@@ -113,7 +113,7 @@ def _fetch_customer_summaries(cursor: Any, settings: dict[str, Any], customer_id
     items: list[dict[str, Any]] = []
     for r in rows:
         cid, canon = int(r[0]), canonical_whatsapp_phone(r[2] or r[3])
-        chat_phone = r[29] or canon
+        chat_phone = canonical_whatsapp_phone(r[29]) or canon
         closed_sales, completed_repairs = int(r[15]), int(r[21])
         purchases_total, repairs_total = float(r[14]), float(r[19])
         last_vis = max((d for d in (r[8], r[27]) if d is not None), default=None) or max((d for d in (r[16], r[23]) if d is not None), default=None)
