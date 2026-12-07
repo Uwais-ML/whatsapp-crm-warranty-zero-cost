@@ -129,5 +129,54 @@
         "additionalProperties": false
       }
     }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "create_crm_lead",
+      "description": "Save a customer lead in the CRM and notify the store owner. ONLY invoke this tool when the user explicitly asks to talk to the store/owner, finalises buying a laptop, or finalises repairing a device. Do NOT call this on casual greetings or general Q&A. For Guest users missing customer_name or phone, ask for their name and phone number first.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "customer_name": {
+            "type": "string",
+            "description": "Customer's full name (autofilled from profile if already known)."
+          },
+          "phone": {
+            "type": "string",
+            "description": "Customer's phone number (autofilled from profile if already known)."
+          },
+          "lead_type": {
+            "type": "string",
+            "enum": ["sales", "repair", "talk_to_owner"],
+            "description": "Lead type: 'sales' when finalising buying a laptop, 'repair' when finalising repairing a device, or 'talk_to_owner' when asking to talk to the store/owner."
+          },
+          "trigger_reason": {
+            "type": "string",
+            "enum": ["finalise_buying", "finalise_repairing", "talk_to_owner"],
+            "description": "Trigger reason for recording the lead."
+          },
+          "summary": {
+            "type": "string",
+            "description": "Concise summary of the customer's purchase interest, repair issue, or owner request."
+          },
+          "device_or_item": {
+            "type": "string",
+            "description": "Laptop model or device name if known."
+          },
+          "estimated_budget": {
+            "type": "integer",
+            "description": "Optional estimated budget in INR."
+          }
+        },
+        "required": [
+          "customer_name",
+          "phone",
+          "lead_type",
+          "trigger_reason"
+        ],
+        "additionalProperties": false
+      }
+    }
   }
 ]
