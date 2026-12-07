@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import inspect
 import json
 import logging
 import os
@@ -18,8 +19,14 @@ from starlette.responses import PlainTextResponse
 
 from Agent.Agent import Agent
 from Backend.chat_sessions import load_conversation, save_conversation
+from Backend.crm_sync_hooks import (
+    append_paused_user_message,
+    load_enriched_state_and_date,
+    stamp_exported_messages,
+)
 from Backend.database import get_db_connection
 from Backend.warranty_reminders import send_whatsapp_message
+from Database.crm_stage_utils import canonical_whatsapp_phone
 
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -247,6 +254,8 @@ async def receive_twilio_webhook(request: Request) -> PlainTextResponse:
             detail="Twilio WhatsApp message processing failed.",
         ) from error
 
+    if not answer:
+        return PlainTextResponse('<?xml version="1.0" encoding="UTF-8"?><Response></Response>', media_type="text/xml")
     twiml = f'<?xml version="1.0" encoding="UTF-8"?><Response><Message>{escape(answer)}</Message></Response>'
     return PlainTextResponse(twiml, media_type="text/xml")
 
@@ -370,15 +379,36 @@ async def _process_message(
     *,
     send_reply: bool = True,
 ) -> str:
-    conversation_id = uuid5(NAMESPACE_URL, f"whatsapp:{sender}")
+    canon = canonical_whatsapp_phone(sender) or sender
+    conversation_id = uuid5(NAMESPACE_URL, f"whatsapp:{canon}")
     lock = _conversation_locks.get(conversation_id)
     if lock is None:
         lock = asyncio.Lock()
         _conversation_locks[conversation_id] = lock
 
     async with lock:
-        state = await asyncio.to_thread(load_conversation, conversation_id)
-        agent = Agent(conversation_state=state)
+        base_state = await asyncio.to_thread(load_conversation, conversation_id)
+        accepts_current_date = "current_date" in inspect.signature(Agent.__init__).parameters
+        if accepts_current_date:
+            state, sim_date, db_ready = await asyncio.to_thread(
+                load_enriched_state_and_date, conversation_id, base_state, canon
+            )
+        else:
+            state, sim_date, db_ready = base_state, None, False
+
+        if isinstance(state, dict) and state.get("bot_auto_reply") is False:
+            paused_state = append_paused_user_message(
+                state, text, channel="whatsapp", sim_date=sim_date
+            )
+            await asyncio.to_thread(save_conversation, conversation_id, paused_state)
+            return ""
+
+        prev_len = len(state.get("messages") or []) if isinstance(state, dict) else 0
+        agent = (
+            Agent(conversation_state=state, current_date=sim_date)
+            if accepts_current_date
+            else Agent(conversation_state=state)
+        )
         answer_parts: list[str] = []
         reply_buttons: list[dict[str, str]] = []
         async for event in agent.stream_response(text):
@@ -402,5 +432,10 @@ async def _process_message(
             )
             if not sent:
                 raise RuntimeError("Meta did not accept the WhatsApp reply.")
-        await asyncio.to_thread(save_conversation, conversation_id, agent.export_state())
+        exported = agent.export_state()
+        if db_ready or getattr(agent, "_system_message", None) is not None:
+            exported = stamp_exported_messages(
+                exported, prev_len, channel="whatsapp", sim_date=sim_date
+            )
+        await asyncio.to_thread(save_conversation, conversation_id, exported)
         return answer

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from Backend.auth import require_admin
+from Backend.crm_sync_hooks import sync_warranty_safe
 from Backend.customer_utils import normalize_phone_number
 from Backend.database import get_db_connection
 from Backend.templates_service import render_template
@@ -150,6 +151,7 @@ def save_warranty(
             row = cursor.fetchone()
     if row is None:
         raise RuntimeError("The warranty record was not saved.")
+    sync_warranty_safe(conn, row[0], row[1], row[2], row[3])
     return {
         "phone_number": row[0],
         "customer_name": row[1],

@@ -9,7 +9,11 @@ from psycopg2.extensions import connection as PgConnection
 
 from Backend.admin_appointments import router as appointments_router
 from Backend.admin_broadcasts import router as broadcasts_router
+from Backend.admin_crm import router as crm_router
+from Backend.admin_crm_import import router as crm_import_router
+from Backend.admin_crm_tags import router as crm_tags_router
 from Backend.admin_customers import router as customers_router
+from Backend.admin_owner_chat import router as owner_chat_router
 from Backend.admin_templates import router as templates_router
 from Backend.admin_warranties import router as warranties_router
 from Backend.auth import require_admin
@@ -20,7 +24,11 @@ app = FastAPI(title="Laptop Repair Admin API")
 configure_frontend_cors(app)
 app.include_router(appointments_router)
 app.include_router(broadcasts_router)
+app.include_router(crm_router)
+app.include_router(crm_import_router)
+app.include_router(crm_tags_router)
 app.include_router(customers_router)
+app.include_router(owner_chat_router)
 app.include_router(templates_router)
 app.include_router(warranties_router)
 AdminConnection = Annotated[PgConnection, Depends(get_db_connection)]
@@ -205,30 +213,3 @@ def update_working_hours(
                 (json.dumps(data),),
             )
     return data
-
-
-class RepairStatusInput(BaseModel):
-    phone_number: str
-    progress_pct: int = Field(ge=0, le=100)
-    pickup_time: str | None = None
-    customer_name: str = "Customer"
-    device_model: str = "Laptop"
-
-
-@app.put(
-    "/admin/repair-status",
-    dependencies=[Depends(require_admin)],
-)
-def update_customer_repair_status(request: RepairStatusInput) -> dict[str, object]:
-    from Backend.warranty_reminders import send_whatsapp_message
-    from Database.warranty_service import update_repair_status
-
-    result = update_repair_status(
-        phone_number=request.phone_number,
-        progress_pct=request.progress_pct,
-        pickup_time=request.pickup_time,
-        customer_name=request.customer_name,
-        device_model=request.device_model,
-    )
-    send_whatsapp_message(request.phone_number, result["notification_message"])
-    return result
