@@ -1,8 +1,16 @@
+function resolveApiUrl(storageKey, localDefault) {
+  const isLocalHost = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+  const saved = localStorage.getItem(storageKey);
+  if (!isLocalHost && (!saved || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(saved))) {
+    return window.location.origin;
+  }
+  return saved || (isLocalHost && ["5173", "5174"].includes(window.location.port) ? localDefault : window.location.origin);
+}
+
 export function getApiConfig() {
-  const isLocalDevPort = ["5173", "5174"].includes(window.location.port) && ["localhost", "127.0.0.1"].includes(window.location.hostname);
   return {
-    publicUrl: (localStorage.getItem("repairPublicApiUrl") || (isLocalDevPort ? "http://localhost:8000" : window.location.origin)).replace(/\/+$/, ""),
-    adminUrl: (localStorage.getItem("repairAdminApiUrl") || (isLocalDevPort ? "http://localhost:8001" : window.location.origin)).replace(/\/+$/, ""),
+    publicUrl: resolveApiUrl("repairPublicApiUrl", "http://localhost:8000").replace(/\/+$/, ""),
+    adminUrl: resolveApiUrl("repairAdminApiUrl", "http://localhost:8001").replace(/\/+$/, ""),
     adminToken: sessionStorage.getItem("repairAdminToken") || "",
   };
 }
