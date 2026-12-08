@@ -36,11 +36,28 @@ def _migrate_legacy_user_warranties(connection: Any) -> None:
             return
         cursor.execute(
             """
-            SELECT phone_number, customer_name, device_model, warranty_expires_at,
-                   repair_progress_pct, repair_status, pickup_time, last_reminded_milestone, customer_id
-            FROM user_warranties;
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'user_warranties';
             """
         )
+        existing_cols = {row[0] for row in cursor.fetchall()}
+        expected_cols = [
+            "phone_number",
+            "customer_name",
+            "device_model",
+            "warranty_expires_at",
+            "repair_progress_pct",
+            "repair_status",
+            "pickup_time",
+            "last_reminded_milestone",
+            "customer_id",
+        ]
+        select_exprs = ", ".join(
+            col if col in existing_cols else f"NULL AS {col}"
+            for col in expected_cols
+        )
+        cursor.execute(f"SELECT {select_exprs} FROM user_warranties;")
         legacy_rows = cursor.fetchall()
         for (
             phone_number,
@@ -149,6 +166,9 @@ def ensure_warranty_table(connection: Any) -> None:
         )
         if isinstance(connection, PgConnection):
             cursor.execute(
+                "ALTER TABLE warranty_reminder_settings ADD COLUMN IF NOT EXISTS occasions JSONB NOT NULL DEFAULT '[]'::jsonb;"
+            )
+            cursor.execute(
                 "ALTER TABLE crm_invoices ADD COLUMN IF NOT EXISTS last_reminded_milestone INTEGER;"
             )
             cursor.execute(
@@ -197,6 +217,113 @@ def get_reminder_schedule(connection: Any) -> list[int]:
     return sorted({int(d) for d in days if int(d) >= 1}, reverse=True)
 
 
+def default_occasions_from_schedule(schedule: list[int]) -> list[dict[str, Any]]:
+    """Build default expiry-based occasions from reminder_days plus day-0 expiry."""
+    occasions = [
+        {
+            "id": f"occ_{day}d",
+            "name": f"{day} Day{'s' if day != 1 else ''} Before Expiry",
+            "days_offset": int(day),
+            "message_template": "",
+            "enabled": True,
+        }
+        for day in sorted({int(d) for d in schedule if int(d) >= 1}, reverse=True)
+    ]
+    occasions.append(
+        {
+            "id": "occ_0d",
+            "name": "On Expiry Day",
+            "days_offset": 0,
+            "message_template": "",
+            "enabled": True,
+        }
+    )
+    return occasions
+
+
+def _normalize_occasions_list(raw: Any, fallback_schedule: list[int]) -> list[dict[str, Any]]:
+    if not isinstance(raw, list) or not raw:
+        return default_occasions_from_schedule(fallback_schedule)
+    normalized: list[dict[str, Any]] = []
+    seen_offsets: set[int] = set()
+    for idx, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        try:
+            offset = int(item.get("days_offset"))
+        except (TypeError, ValueError):
+            continue
+        if offset < -365 or offset > 365 or offset in seen_offsets:
+            continue
+        seen_offsets.add(offset)
+        name = str(item.get("name") or "").strip() or (
+            "On Expiry Day" if offset == 0 else (f"{offset} Days Before Expiry" if offset > 0 else f"{abs(offset)} Days After Expiry")
+        )
+        msg = str(item.get("message_template") or "").strip()
+        normalized.append(
+            {
+                "id": str(item.get("id") or f"occ_{offset}d_{idx}"),
+                "name": name,
+                "days_offset": offset,
+                "message_template": msg,
+                "enabled": bool(item.get("enabled", True)),
+            }
+        )
+    if not normalized:
+        return default_occasions_from_schedule(fallback_schedule)
+    return sorted(normalized, key=lambda item: item["days_offset"], reverse=True)
+
+
+def get_reminder_occasions(connection: Any) -> list[dict[str, Any]]:
+    """Return configured expiry-based occasions (sorted descending by days_offset)."""
+    schedule = get_reminder_schedule(connection)
+    if not isinstance(connection, PgConnection):
+        return default_occasions_from_schedule(schedule)
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT occasions FROM warranty_reminder_settings WHERE id = 1;")
+        row = cursor.fetchone()
+    raw = row[0] if row else None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            raw = None
+    return _normalize_occasions_list(raw, schedule)
+
+
+def save_reminder_occasions(connection: Any, occasions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Persist custom expiry-based occasions and sync positive offsets to reminder_days."""
+    ensure_warranty_table(connection)
+    normalized = _normalize_occasions_list(occasions, list(DEFAULT_WARRANTY_REMINDER_MILESTONES))
+    positive_days = sorted({item["days_offset"] for item in normalized if item["enabled"] and item["days_offset"] >= 1}, reverse=True)
+    if not positive_days:
+        positive_days = list(DEFAULT_WARRANTY_REMINDER_MILESTONES)
+    with connection:
+        with connection.cursor() as cursor:
+            if isinstance(connection, PgConnection):
+                cursor.execute(
+                    """
+                    INSERT INTO warranty_reminder_settings (id, reminder_days, occasions)
+                    VALUES (1, %s, %s::jsonb)
+                    ON CONFLICT (id)
+                    DO UPDATE SET reminder_days = EXCLUDED.reminder_days,
+                                  occasions = EXCLUDED.occasions;
+                    """,
+                    (positive_days, json.dumps(normalized)),
+                )
+            else:
+                cursor.execute(
+                    """
+                    INSERT INTO warranty_reminder_settings (id, reminder_days)
+                    VALUES (1, %s)
+                    ON CONFLICT (id)
+                    DO UPDATE SET reminder_days = EXCLUDED.reminder_days;
+                    """,
+                    (positive_days,),
+                )
+    return normalized
+
+
 def get_simulated_date(connection: Any) -> date:
     """Return the persisted system simulated date, defaulting to today."""
     ensure_warranty_table(connection)
@@ -239,7 +366,7 @@ def fetch_warranty_for_dashboard(
     reminder_days: list[int] | tuple[int, ...] | None = None,
     db_url: str | None = None,
 ) -> dict[str, Any]:
-    """Fetch all CRM purchase invoices within the near-warranty window (0..max(reminder_days))."""
+    """Fetch all CRM purchase invoices within the active expiry/occasion window."""
     own_conn = conn is None
     cm = psycopg2.connect(db_url or _get_db_url()) if own_conn else nullcontext(conn)
     with cm as connection:
@@ -250,8 +377,22 @@ def fetch_warranty_for_dashboard(
             if reminder_days is not None
             else get_reminder_schedule(connection)
         )
-        window_days = max(schedule, default=10)
-        window_end = active_date + timedelta(days=window_days)
+        occasions = (
+            default_occasions_from_schedule(schedule)
+            if reminder_days is not None
+            else get_reminder_occasions(connection)
+        )
+        enabled_occasions = {
+            int(occ["days_offset"]): occ
+            for occ in occasions
+            if occ.get("enabled", True)
+        }
+        all_offsets = set(schedule) | {0} | set(enabled_occasions.keys())
+        min_offset = min(all_offsets, default=0)
+        max_offset = max(all_offsets, default=10)
+        window_days = max(max_offset, 10 if not schedule else max(schedule))
+        window_start = active_date + timedelta(days=min(0, min_offset))
+        window_end = active_date + timedelta(days=max(0, max_offset))
 
         with connection.cursor() as cursor:
             cursor.execute(
@@ -264,13 +405,13 @@ def fetch_warranty_for_dashboard(
                   AND i.warranty_expires_at BETWEEN %s AND %s
                 ORDER BY i.warranty_expires_at ASC, c.customer_name ASC, i.id ASC;
                 """,
-                (active_date, window_end),
+                (window_start, window_end),
             )
             rows = cursor.fetchall()
     if own_conn and hasattr(connection, "close"):
         connection.close()
 
-    milestones = set(schedule) | {0}
+    milestones = all_offsets
     records: list[dict[str, Any]] = []
     for (
         invoice_id,
@@ -285,6 +426,7 @@ def fetch_warranty_for_dashboard(
     ) in rows:
         days_remaining = (expires_at - active_date).days
         canon_phone = canonical_whatsapp_phone(phone or normalized_phone) or str(normalized_phone or phone or "")
+        matched_occasion = enabled_occasions.get(days_remaining)
         is_milestone = days_remaining in milestones
         already_sent = last_milestone == days_remaining
         due_to_send = is_milestone and not already_sent
@@ -306,6 +448,9 @@ def fetch_warranty_for_dashboard(
                 "already_sent": already_sent,
                 "due_to_send": due_to_send,
                 "status": status_label,
+                "occasion_id": matched_occasion.get("id") if matched_occasion else None,
+                "occasion_name": matched_occasion.get("name") if matched_occasion else None,
+                "occasion_message": matched_occasion.get("message_template") if matched_occasion else None,
             }
         )
 
@@ -313,6 +458,7 @@ def fetch_warranty_for_dashboard(
         "target_date": active_date.isoformat(),
         "window_days": window_days,
         "reminder_days": schedule,
+        "occasions": occasions,
         "total_near_expiry": len(records),
         "due_count": sum(1 for item in records if item["due_to_send"]),
         "records": records,

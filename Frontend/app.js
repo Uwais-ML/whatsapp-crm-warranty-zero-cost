@@ -1500,5 +1500,6 @@ $("#broadcastSendForm")?.addEventListener("submit", sendBroadcast);
 initializeEventHandlers();
 renderSimulatorWelcome($("#simulatorMessages"));
 refreshBusinessData();
+loadSimulatorCustomers();
 loadAdminAppointments();
 loadBroadcastsData();

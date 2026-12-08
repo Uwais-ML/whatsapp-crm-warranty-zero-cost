@@ -22,11 +22,13 @@ from Database.crm_stage_utils import canonical_whatsapp_phone, phone_lookup_vari
 from Database.warranty_service import (
     ensure_warranty_table,
     fetch_warranty_for_dashboard,
+    get_reminder_occasions,
     get_reminder_schedule,
     get_simulated_date,
     list_all_warranty_invoices,
     list_warranty_reminder_logs,
     log_warranty_reminder_delivery,
+    save_reminder_occasions,
     set_simulated_date,
 )
 
@@ -52,6 +54,30 @@ class ReminderScheduleInput(BaseModel):
         if len(set(value)) != len(value):
             raise ValueError("Reminder days must be unique.")
         return sorted(value, reverse=True)
+
+
+class ExpiryOccasionInput(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = Field(default="", max_length=64)
+    name: str = Field(min_length=1, max_length=120)
+    days_offset: int = Field(ge=-365, le=365)
+    message_template: str = Field(default="", max_length=2000)
+    enabled: bool = True
+
+
+class ExpiryOccasionsPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    occasions: list[ExpiryOccasionInput] = Field(min_length=1, max_length=20)
+
+    @field_validator("occasions")
+    @classmethod
+    def validate_unique_offsets(cls, value: list[ExpiryOccasionInput]) -> list[ExpiryOccasionInput]:
+        offsets = [item.days_offset for item in value]
+        if len(set(offsets)) != len(offsets):
+            raise ValueError("Each occasion must have a unique days offset relative to expiry.")
+        return sorted(value, key=lambda item: item.days_offset, reverse=True)
 
 
 class SimulationInput(BaseModel):
@@ -118,6 +144,28 @@ def save_reminder_schedule(
     return {"reminder_days": request.reminder_days}
 
 
+@router.get("/occasions")
+def list_expiry_occasions(conn: AdminConnection) -> dict[str, object]:
+    """Return configured expiry-based message occasions."""
+    return {
+        "occasions": get_reminder_occasions(conn),
+        "reminder_days": get_reminder_schedule(conn),
+    }
+
+
+@router.put("/occasions")
+def save_expiry_occasions_endpoint(
+    request: ExpiryOccasionsPayload,
+    conn: AdminConnection,
+) -> dict[str, object]:
+    """Save custom expiry-based occasions (before, on, or after expiry) and sync reminder_days."""
+    saved = save_reminder_occasions(conn, [item.model_dump() for item in request.occasions])
+    return {
+        "occasions": saved,
+        "reminder_days": get_reminder_schedule(conn),
+    }
+
+
 @router.post("/simulate-day")
 def simulate_warranty_day(
     request: SimulationInput,
@@ -132,15 +180,14 @@ def simulate_warranty_day(
         days_remaining = int(item["days_remaining"])
         expiry_text = str(item["warranty_expires_display"])
         template_key = "warranty_expired" if days_remaining == 0 else "warranty_reminder"
-        message, buttons = render_template(
-            template_key,
-            {
-                "customer_name": item["customer_name"],
-                "device_model": item["device_model"],
-                "days_remaining": days_remaining,
-                "expiry": expiry_text,
-            },
+        message, buttons = build_warranty_message_with_buttons(
+            str(item["customer_name"]),
+            str(item["device_model"]),
+            days_remaining,
+            expiry_text,
             conn=conn,
+            occasion_message=item.get("occasion_message"),
+            occasion_name=item.get("occasion_name"),
         )
         events.append(
             {
@@ -152,6 +199,7 @@ def simulate_warranty_day(
                 "device_model": item["device_model"],
                 "warranty_expires_at": expiry_text,
                 "days_remaining": days_remaining,
+                "occasion_name": item.get("occasion_name"),
                 "template_key": template_key,
                 "message": message,
                 "buttons": buttons,
@@ -235,6 +283,8 @@ def send_warranty_test_message(
         days_remaining,
         expiry_display,
         conn=conn,
+        occasion_message=match.get("occasion_message") if match else None,
+        occasion_name=match.get("occasion_name") if match else None,
     )
     try:
         message_sid = send_twilio_whatsapp_message(
@@ -296,16 +346,14 @@ def update_simulated_date_and_deliver(
             continue
         days_remaining = int(item["days_remaining"])
         expiry_text = str(item["warranty_expires_display"])
-        template_key = "warranty_expired" if days_remaining == 0 else "warranty_reminder"
-        message, buttons = render_template(
-            template_key,
-            {
-                "customer_name": item["customer_name"],
-                "device_model": item["device_model"],
-                "days_remaining": days_remaining,
-                "expiry": expiry_text,
-            },
+        message, buttons = build_warranty_message_with_buttons(
+            str(item["customer_name"]),
+            str(item["device_model"]),
+            days_remaining,
+            expiry_text,
             conn=conn,
+            occasion_message=item.get("occasion_message"),
+            occasion_name=item.get("occasion_name"),
         )
         canon_phone = canonical_whatsapp_phone(str(item["phone_number"])) or str(item["phone_number"])
         conversation_id = str(uuid5(NAMESPACE_URL, f"whatsapp:{canon_phone}"))

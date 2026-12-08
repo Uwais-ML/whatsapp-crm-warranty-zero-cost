@@ -1,0 +1,6 @@
+Client Name,Mobile No,Product / Plan,Purchase Date,Valid Till,Bill No,Amount,Remarks
+Aarav Mehta,+919820112233,Annual Laptop Care Plan,2025-12-18,2026-12-18,INV-201,4999,10 days before expiry test
+Priya Nair,+919820223344,Dell Latitude 5420 Warranty,2026-06-15,15/12/2026,INV-202,28500,7 days before expiry test (DD/MM/YYYY)
+Rohan Sharma,+919820334455,MacBook Pro AMC,2025-12-11,2026-12-11,INV-203,6500,3 days before expiry test
+Sneha Kulkarni,+919820445566,HP EliteBook 840 Support,2026-06-08,2026-12-08,INV-204,32000,Expires today (0d) test
+Vikram Joshi,+919820556677,Lenovo ThinkPad T14 Care,2025-12-01,2026-12-01,INV-205,4500,7 days after expiry (-7d) win-back test

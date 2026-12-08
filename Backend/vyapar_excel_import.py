@@ -10,9 +10,35 @@ from Database.crm_repository import upsert_crm_customer
 from Database.crm_stage_utils import add_months, detect_warranty_months, recompute_customer_stages
 
 
+TARGET_IMPORT_FIELDS: list[dict[str, Any]] = [
+    {"key": "phone", "label": "Phone Number", "required": True, "aliases": ["phone", "mobile", "number", "phone_number", "mobile_no", "mobile_number", "contact", "contact_no", "whatsapp", "whatsapp_number", "tel"]},
+    {"key": "customer_name", "label": "Customer Name", "required": False, "aliases": ["customer_name", "name", "client", "client_name", "full_name", "party_name", "party", "buyer", "customer"]},
+    {"key": "expiry_date", "label": "Expiry Date", "required": False, "aliases": ["expiry_date", "expiry", "expires", "expires_at", "valid_till", "valid_until", "end_date", "warranty_expiry", "warranty_expires_at", "due_date", "renewal_date"]},
+    {"key": "item_or_device", "label": "Item / Product / Service", "required": False, "aliases": ["item_or_device", "item", "item_name", "device", "device_model", "product", "product_name", "service", "plan", "description"]},
+    {"key": "date", "label": "Purchase / Invoice Date", "required": False, "aliases": ["date", "invoice_date", "purchase_date", "bill_date", "created_at", "start_date"]},
+    {"key": "invoice_no", "label": "Invoice / Ref No", "required": False, "aliases": ["invoice_no", "invoice_number", "bill_no", "receipt_no", "ref_no", "reference"]},
+    {"key": "deal_type", "label": "Deal Type (sale / repair / visit)", "required": False, "aliases": ["deal_type", "type", "category"]},
+    {"key": "total_amount", "label": "Total Amount", "required": False, "aliases": ["total_amount", "total", "amount", "price", "value"]},
+    {"key": "subtotal", "label": "Subtotal", "required": False, "aliases": ["subtotal", "sub_total"]},
+    {"key": "gst_amount", "label": "GST / Tax Amount", "required": False, "aliases": ["gst_amount", "gst", "tax", "tax_amount"]},
+    {"key": "warranty_months", "label": "Warranty / Validity (Months)", "required": False, "aliases": ["warranty_months", "months", "duration", "validity_months"]},
+    {"key": "notes", "label": "Notes / Remarks", "required": False, "aliases": ["notes", "remarks", "comment", "comments"]},
+]
+
+_ALIAS_TO_FIELD: dict[str, str] = {
+    alias: field["key"]
+    for field in TARGET_IMPORT_FIELDS
+    for alias in field["aliases"]
+}
+
+
+def _clean_header(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(name or "").strip().lower()).strip("_")
+
+
 def _norm_header(name: str) -> str:
-    cleaned = re.sub(r"[^a-z0-9]+", "_", str(name or "").strip().lower()).strip("_")
-    return {"invoice_number": "invoice_no", "invoice_date": "date", "item": "item_or_device", "item_name": "item_or_device", "device": "item_or_device"}.get(cleaned, cleaned)
+    cleaned = _clean_header(name)
+    return _ALIAS_TO_FIELD.get(cleaned, cleaned)
 
 
 def _parse_float(val: Any) -> float:
@@ -23,20 +49,38 @@ def _parse_float(val: Any) -> float:
         return 0.0
 
 
-def _parse_date_val(val: Any) -> date:
+def _parse_optional_date(val: Any) -> date | None:
     if isinstance(val, datetime):
         return val.date()
     if isinstance(val, date):
         return val
     text = str(val or "").strip()
+    if not text:
+        return None
     if re.fullmatch(r"\d{5}(?:\.\d+)?", text):
         return date(1899, 12, 30) + timedelta(days=int(float(text)))
-    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y"):
+    for fmt in (
+        "%Y-%m-%d",
+        "%d/%m/%Y",
+        "%d-%m-%Y",
+        "%d/%m/%y",
+        "%d-%m-%y",
+        "%Y/%m/%d",
+        "%d %b %Y",
+        "%d %B %Y",
+        "%b %d, %Y",
+        "%m/%d/%Y",
+        "%m-%d-%Y",
+    ):
         try:
-            return datetime.strptime(text, fmt).date()
+            return datetime.strptime(text[:24], fmt).date()
         except ValueError:
             continue
-    return date.today()
+    return None
+
+
+def _parse_date_val(val: Any) -> date:
+    return _parse_optional_date(val) or date.today()
 
 
 def _col_index(ref: str) -> int:
@@ -55,8 +99,8 @@ def _read_zip_entry(zf: zipfile.ZipFile, name: str, budget: list[int]) -> bytes:
     return data
 
 
-def parse_vyapar_xlsx(content: bytes) -> list[dict[str, Any]]:
-    """Parse a Vyapar .xlsx spreadsheet using stdlib zipfile + ElementTree (5MB/20MB caps)."""
+def _extract_xlsx_rows(content: bytes) -> list[list[str]]:
+    """Extract raw string rows from the first worksheet of an .xlsx file (5MB/20MB caps)."""
     if len(content) > 5 * 1024 * 1024:
         raise ValueError("Uploaded file exceeds the 5 MB limit.")
     try:
@@ -101,6 +145,105 @@ def parse_vyapar_xlsx(content: bytes) -> list[dict[str, Any]]:
             cells[col_idx] = text_val.strip()
         if cells:
             raw_rows.append([cells.get(i, "") for i in range(max(cells) + 1)])
+    return raw_rows
+
+
+def _dedupe_headers(raw_headers: list[str]) -> list[str]:
+    seen: dict[str, int] = {}
+    headers: list[str] = []
+    for idx, h in enumerate(raw_headers):
+        base = str(h or "").strip() or f"Column {idx + 1}"
+        count = seen.get(base, 0) + 1
+        seen[base] = count
+        headers.append(base if count == 1 else f"{base} ({count})")
+    return headers
+
+
+def parse_raw_xlsx(content: bytes) -> tuple[list[str], list[dict[str, str]]]:
+    """Parse an .xlsx spreadsheet preserving original column headers."""
+    raw_rows = _extract_xlsx_rows(content)
+    if not raw_rows:
+        return [], []
+    headers = _dedupe_headers(raw_rows[0])
+    rows = [
+        {headers[i]: (row[i] if i < len(row) else "") for i in range(len(headers))}
+        for row in raw_rows[1:]
+        if any(str(cell or "").strip() for cell in row)
+    ]
+    return headers, rows
+
+
+def parse_raw_csv(content: bytes | str) -> tuple[list[str], list[dict[str, str]]]:
+    """Parse a .csv file preserving original column headers."""
+    text = content.decode("utf-8-sig", errors="replace") if isinstance(content, bytes) else content
+    reader = csv.reader(io.StringIO(text))
+    all_rows = list(reader)
+    if not all_rows:
+        return [], []
+    headers = _dedupe_headers(all_rows[0])
+    rows = [
+        {headers[i]: str(row[i] if i < len(row) else "").strip() for i in range(len(headers))}
+        for row in all_rows[1:]
+        if any(str(cell or "").strip() for cell in row)
+    ]
+    return headers, rows
+
+
+def parse_raw_tabular_file(filename: str, content: bytes) -> tuple[list[str], list[dict[str, str]]]:
+    """Parse .xlsx or .csv preserving original headers with a 5 MB upload cap."""
+    if not content:
+        raise ValueError("Uploaded file is empty.")
+    if len(content) > 5 * 1024 * 1024:
+        raise ValueError("Uploaded file exceeds the 5 MB limit.")
+    return parse_raw_xlsx(content) if str(filename or "").lower().endswith(".xlsx") else parse_raw_csv(content)
+
+
+def suggest_column_mapping(headers: list[str]) -> dict[str, str]:
+    """Auto-suggest {canonical_field: uploaded_header} from arbitrary CSV/Excel headers."""
+    mapping: dict[str, str] = {}
+    used_headers: set[str] = set()
+    norm_pairs = [(h, _clean_header(h)) for h in headers]
+    for field in TARGET_IMPORT_FIELDS:
+        key = field["key"]
+        aliases = field["aliases"]
+        matched = next(
+            (orig for orig, cleaned in norm_pairs if orig not in used_headers and cleaned in aliases),
+            None,
+        )
+        if not matched:
+            matched = next(
+                (
+                    orig
+                    for orig, cleaned in norm_pairs
+                    if orig not in used_headers and any(alias in cleaned for alias in aliases if len(alias) >= 4)
+                ),
+                None,
+            )
+        if matched:
+            mapping[key] = matched
+            used_headers.add(matched)
+    return mapping
+
+
+def apply_column_mapping(raw_rows: list[dict[str, str]], column_mapping: dict[str, str]) -> list[dict[str, Any]]:
+    """Transform raw rows using user-configured {canonical_field: uploaded_header} mapping."""
+    valid_keys = {field["key"] for field in TARGET_IMPORT_FIELDS}
+    clean_map = {
+        canonical: str(header).strip()
+        for canonical, header in (column_mapping or {}).items()
+        if canonical in valid_keys and str(header or "").strip()
+    }
+    mapped_rows: list[dict[str, Any]] = []
+    for raw in raw_rows:
+        item = {canonical: str(raw.get(header) or "").strip() for canonical, header in clean_map.items()}
+        if any(item.values()):
+            mapped_rows.append(item)
+    return mapped_rows
+
+
+def parse_vyapar_xlsx(content: bytes) -> list[dict[str, Any]]:
+    """Parse a Vyapar .xlsx spreadsheet using normalized CRM import columns."""
+    raw_rows = _extract_xlsx_rows(content)
     if len(raw_rows) < 2:
         return []
     headers = [_norm_header(h) for h in raw_rows[0]]
@@ -108,7 +251,7 @@ def parse_vyapar_xlsx(content: bytes) -> list[dict[str, Any]]:
 
 
 def parse_vyapar_csv(content: bytes | str) -> list[dict[str, Any]]:
-    """Parse a Vyapar .csv export using the fixed CRM import columns."""
+    """Parse a Vyapar .csv export using normalized CRM import columns."""
     text = content.decode("utf-8-sig", errors="replace") if isinstance(content, bytes) else content
     reader = csv.DictReader(io.StringIO(text))
     if not reader.fieldnames:
@@ -161,8 +304,13 @@ def import_vyapar_rows(conn: Any, rows: list[dict[str, Any]]) -> dict[str, Any]:
                 sub = round(max(0.0, total - gst), 2) if (sub == 0.0 and total > 0) else sub
                 exp_m_raw = str(row.get("warranty_months") or "").strip()
                 explicit_m = int(float(exp_m_raw)) if re.fullmatch(r"\d+(?:\.\d+)?", exp_m_raw) else None
-                months = detect_warranty_months(f"{item} {notes}", explicit_m, "sale" if deal_type == "sale" else "repair") if deal_type != "visit" else 0
-                exp_date = add_months(deal_date, months) if months > 0 else None
+                explicit_expiry = _parse_optional_date(row.get("expiry_date"))
+                if explicit_expiry is not None:
+                    exp_date = explicit_expiry
+                    months = explicit_m if explicit_m is not None else max(0, round((exp_date - deal_date).days / 30))
+                else:
+                    months = detect_warranty_months(f"{item} {notes}", explicit_m, "sale" if deal_type == "sale" else "repair") if deal_type != "visit" else 0
+                    exp_date = add_months(deal_date, months) if months > 0 else None
 
                 cursor.execute("INSERT INTO crm_visits (customer_id, visited_at, purpose, source, notes) VALUES (%s, %s, %s, 'vyapar', %s);", (cid, visit_ts, item if deal_type == "visit" else f"Vyapar {deal_type}: {item}", notes))
                 if deal_type in ("sale", "repair"):

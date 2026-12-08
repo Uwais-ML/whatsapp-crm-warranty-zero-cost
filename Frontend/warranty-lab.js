@@ -4,6 +4,7 @@ const state = {
   sentLogs: [],
   windowDays: 10,
   reminderDays: [10, 7, 4, 1],
+  occasions: [],
   simulationDate: localStorage.getItem("repairWarrantySimulationDate") || todayInputValue(),
   simulationLog: [],
 };
@@ -181,9 +182,13 @@ function renderSimulationLog() {
     .map((day) => {
       const eventContent = day.events.length
         ? day.events.map((item) => {
-          const badge = item.days_remaining === 0
-            ? "Expires today (0d)"
-            : `${item.days_remaining}d before expiry`;
+          const badge = item.occasion_name
+            ? `${item.occasion_name} (${item.days_remaining}d)`
+            : item.days_remaining === 0
+              ? "Expires today (0d)"
+              : item.days_remaining < 0
+                ? `${Math.abs(item.days_remaining)}d after expiry`
+                : `${item.days_remaining}d before expiry`;
           const btns = Array.isArray(item.buttons) && item.buttons.length
             ? `<div class="wa-quick-buttons" style="margin-top:6px;">${item.buttons.map((b) => `<span class="wa-quick-btn" style="cursor:default;">${escapeHtml(b.title)}</span>`).join("")}</div>`
             : "";
@@ -207,11 +212,55 @@ function renderSimulationLog() {
     }).join("");
 }
 
+function renderWarrantyOccasions() {
+  const container = $("#warrantyOccasionsList");
+  if (!container) return;
+  if (!state.occasions.length) {
+    container.innerHTML = '<div class="empty-state">No occasions configured yet. Click + Add occasion to create one.</div>';
+    return;
+  }
+  container.innerHTML = state.occasions.map((occ, idx) => `
+    <div class="warranty-occasion-card" data-occ-idx="${idx}">
+      <div class="warranty-occasion-top">
+        <label class="field"><span>Occasion name</span><input type="text" data-occ-field="name" value="${escapeHtml(occ.name || "")}" placeholder="e.g. Early Renewal" /></label>
+        <label class="field" style="max-width:150px;"><span>Days vs expiry</span><input type="number" min="-365" max="365" data-occ-field="days_offset" value="${escapeHtml(String(occ.days_offset ?? 0))}" title="Positive = before expiry, 0 = expiry day, Negative = after expiry" /></label>
+        <label class="warranty-occasion-toggle"><input type="checkbox" data-occ-field="enabled" ${occ.enabled !== false ? "checked" : ""} /> <span>Active</span></label>
+        <button class="text-button" type="button" data-occ-remove="${idx}" aria-label="Remove occasion">Remove</button>
+      </div>
+      <label class="field"><span>Custom message (optional — leave blank to use default template; placeholders: {customer_name}, {device_model}, {expiry}, {days_remaining})</span><textarea rows="2" data-occ-field="message_template" placeholder="Hi {customer_name}, your {device_model} expires on {expiry}...">${escapeHtml(occ.message_template || "")}</textarea></label>
+    </div>
+  `).join("");
+
+  container.querySelectorAll("[data-occ-field]").forEach((el) => {
+    const idx = Number(el.closest("[data-occ-idx]")?.dataset.occIdx);
+    const field = el.dataset.occField;
+    el.addEventListener("input", () => {
+      if (!state.occasions[idx]) return;
+      if (field === "enabled") state.occasions[idx].enabled = el.checked;
+      else if (field === "days_offset") state.occasions[idx].days_offset = Number(el.value || 0);
+      else state.occasions[idx][field] = el.value;
+    });
+    if (field === "enabled") {
+      el.addEventListener("change", () => {
+        if (state.occasions[idx]) state.occasions[idx].enabled = el.checked;
+      });
+    }
+  });
+  container.querySelectorAll("[data-occ-remove]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.occRemove);
+      state.occasions.splice(idx, 1);
+      renderWarrantyOccasions();
+    });
+  });
+}
+
 function renderWarrantyPortal() {
   $("#warrantySimulationDate").value = state.simulationDate;
   $("#warrantyReminderDays").value = state.reminderDays.join(", ");
   renderNearExpiryDashboard();
   renderWarrantyRecords();
+  renderWarrantyOccasions();
   renderSentWarrantyLogs();
   renderSimulationLog();
 }
@@ -243,6 +292,7 @@ async function loadWarrantyPortal(showMessage = false) {
     state.sentLogs = dashboard?.sent_logs || [];
     state.windowDays = dashboard?.window_days || 10;
     state.reminderDays = schedule.reminder_days;
+    state.occasions = Array.isArray(dashboard?.occasions) ? dashboard.occasions : [];
     if (simDateResp?.simulation_date) {
       state.simulationDate = simDateResp.simulation_date;
       localStorage.setItem("repairWarrantySimulationDate", state.simulationDate);
@@ -406,7 +456,57 @@ function initializeWarrantyLab() {
     }
     if (action === "reset-warranty-simulation") resetSimulation();
   });
+async function saveWarrantyOccasions() {
+  if (!state.occasions.length) {
+    showToast("Add at least one occasion before saving.", "error");
+    return;
+  }
+  const offsets = state.occasions.map((o) => Number(o.days_offset));
+  if (offsets.some((d) => !Number.isInteger(d) || d < -365 || d > 365)) {
+    showToast("Days vs expiry must be whole numbers between -365 and 365.", "error");
+    return;
+  }
+  if (new Set(offsets).size !== offsets.length) {
+    showToast("Each occasion must have a unique days offset.", "error");
+    return;
+  }
+  const btn = $("#saveWarrantyOccasionsBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const payload = state.occasions.map((occ, idx) => ({
+      id: occ.id || `occ_${occ.days_offset}d_${idx}`,
+      name: String(occ.name || "").trim() || `Occasion (${occ.days_offset}d)`,
+      days_offset: Number(occ.days_offset),
+      message_template: String(occ.message_template || "").trim(),
+      enabled: occ.enabled !== false,
+    }));
+    const result = await adminRequest("/admin/warranties/occasions", {
+      method: "PUT",
+      body: JSON.stringify({ occasions: payload }),
+    });
+    state.occasions = result.occasions || payload;
+    state.reminderDays = result.reminder_days || state.reminderDays;
+    await loadWarrantyPortal();
+    showToast("Expiry occasions saved.");
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
   $("#warrantyScheduleForm").addEventListener("submit", saveReminderSchedule);
+  $("#addWarrantyOccasionBtn")?.addEventListener("click", () => {
+    state.occasions.push({
+      id: `occ_custom_${Date.now()}`,
+      name: "Custom Occasion",
+      days_offset: 3,
+      message_template: "Hi {customer_name}, reminder for your {device_model} (expires {expiry}).",
+      enabled: true,
+    });
+    renderWarrantyOccasions();
+  });
+  $("#saveWarrantyOccasionsBtn")?.addEventListener("click", saveWarrantyOccasions);
   $("#settingsForm").addEventListener("submit", () => {
     window.setTimeout(() => {
       if ($('[data-view="warranties"]')?.classList.contains("active")) {

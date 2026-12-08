@@ -11,11 +11,11 @@
       href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=3" />
+    <link rel="stylesheet" href="./styles.css?v=4" />
     <link rel="stylesheet" href="./warranty-lab.css" />
     <link rel="stylesheet" href="./crm-styles.css" />
     <link rel="stylesheet" href="./owner-chat.css" />
-    <script src="./app.js?v=3" defer></script>
+    <script src="./app.js?v=4" defer></script>
     <script src="./warranty-lab.js" type="module"></script>
     <script src="./crm-controller.js" type="module"></script>
     <script src="./owner-chat.js" type="module"></script>
@@ -391,13 +391,17 @@
 
               <article class="panel">
                 <div class="panel-heading">
-                  <div><p class="eyebrow">REMINDER SCHEDULE</p><h2>Days before expiry</h2><p class="muted small-text">Shared by all CRM invoices and used by the 9:00 AM job.</p></div>
+                  <div><p class="eyebrow">REMINDER SCHEDULE &amp; OCCASIONS</p><h2>Expiry occasions &amp; messages</h2><p class="muted small-text">Set custom occasions before, on, or after expiry with personalized messages.</p></div>
+                  <button class="button button-secondary button-small" id="addWarrantyOccasionBtn" type="button">+ Add occasion</button>
                 </div>
-                <form id="warrantyScheduleForm" class="warranty-schedule-form">
-                  <label class="field"><span>Reminder days</span><input id="warrantyReminderDays" type="text" required placeholder="10, 7, 4, 1" /></label>
-                  <p class="muted small-text">Enter whole days separated by commas. Example: 10, 7, 4, 1.</p>
-                  <button class="button button-secondary" type="submit">Save reminder schedule</button>
+                <form id="warrantyScheduleForm" class="warranty-schedule-form" style="margin-bottom:14px;">
+                  <label class="field"><span>Quick reminder days (before expiry)</span><input id="warrantyReminderDays" type="text" required placeholder="10, 7, 4, 1" /></label>
+                  <button class="button button-secondary button-small" type="submit">Save days</button>
                 </form>
+                <div id="warrantyOccasionsList" class="warranty-occasions-list"></div>
+                <div class="modal-actions" style="justify-content:flex-start;margin-top:10px;">
+                  <button class="button button-primary button-small" id="saveWarrantyOccasionsBtn" type="button">Save occasions</button>
+                </div>
               </article>
             </div>
 
@@ -711,17 +715,26 @@
 
     <div class="modal-backdrop hidden" id="crmBulkImportModal" role="dialog" aria-modal="true" aria-labelledby="crmBulkImportTitle">
       <div class="modal-card crm-modal-wide">
-        <div class="modal-heading"><div><p class="eyebrow">VYAPAR DATA IMPORT</p><h2 id="crmBulkImportTitle">Bulk Vyapar Excel / CSV Import</h2></div><button class="icon-button" data-crm-close="crmBulkImportModal" aria-label="Close">×</button></div>
-        <p class="muted small-text">Download the sample CSV template, then upload your Vyapar `.xlsx` or `.csv` export directly to import customers, GST invoices, repairs, and warranties.</p>
+        <div class="modal-heading"><div><p class="eyebrow">CSV / EXCEL DATA IMPORT</p><h2 id="crmBulkImportTitle">Import CSV / Excel with Column Mapping</h2></div><button class="icon-button" data-crm-close="crmBulkImportModal" aria-label="Close">×</button></div>
+        <p class="muted small-text">Upload any `.csv` or `.xlsx` file, map your spreadsheet columns (Name, Phone, Expiry Date, Item, etc.), preview the extracted data, and save to CRM &amp; Reminders.</p>
         <div class="crm-demo-row" style="margin:10px 0;">
           <button class="button button-secondary button-small" type="button" id="crmDownloadTemplateBtn">⬇ Download Sample CSV Template</button>
         </div>
         <form id="crmBulkImportForm" class="settings-form">
           <div class="crm-dropzone">
-            <label class="field"><span>Select Vyapar file (.xlsx or .csv)</span><input id="crmBulkFileInput" name="file" type="file" accept=".xlsx,.csv" required /></label>
+            <label class="field"><span>1. Select Excel or CSV file (.xlsx or .csv)</span><input id="crmBulkFileInput" name="file" type="file" accept=".xlsx,.csv" required /></label>
+          </div>
+          <div id="crmColumnMapperSection" class="crm-mapper-section hidden">
+            <div class="crm-mapper-header">
+              <strong>2. Map your columns</strong>
+              <span id="crmImportFileSummary" class="muted small-text"></span>
+            </div>
+            <div id="crmColumnMappingGrid" class="crm-mapping-grid"></div>
+            <div class="crm-preview-header"><strong>3. Extracted data preview (first 5 rows)</strong></div>
+            <div id="crmImportPreviewWrap" class="warranty-table-wrap"></div>
           </div>
           <div id="crmBulkImportResult" class="muted small-text"></div>
-          <div class="modal-actions"><button class="button button-secondary" type="button" data-crm-close="crmBulkImportModal">Cancel</button><button class="button button-primary" type="submit">Upload &amp; Import Now</button></div>
+          <div class="modal-actions"><button class="button button-secondary" type="button" data-crm-close="crmBulkImportModal">Cancel</button><button class="button button-primary" type="submit">Extract &amp; Save Records</button></div>
         </form>
       </div>
     </div>

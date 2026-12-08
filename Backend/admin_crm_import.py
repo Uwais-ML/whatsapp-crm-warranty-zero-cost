@@ -12,7 +12,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from Backend.auth import require_admin
 from Backend.database import get_db_connection
 from Backend.templates_service import render_template
-from Backend.vyapar_excel_import import generate_sample_csv, import_vyapar_rows, parse_vyapar_file
+from Backend.vyapar_excel_import import (
+    TARGET_IMPORT_FIELDS,
+    apply_column_mapping,
+    generate_sample_csv,
+    import_vyapar_rows,
+    parse_raw_tabular_file,
+    parse_vyapar_file,
+    suggest_column_mapping,
+)
 from Backend.vyapar_pdf_parser import parse_vyapar_gst_pdf, sample_gst_pdf_payload
 from Backend.warranty_reminders import send_whatsapp_message
 from Database.crm_repository import upsert_crm_customer
@@ -39,8 +47,8 @@ class GstConfirmInput(BaseModel):
     send_whatsapp: bool = False
 
 
-async def _extract_uploaded_file(request: Request, default_name: str) -> tuple[str, bytes]:
-    """Read a multipart or raw uploaded file (bounded to 5 MB) without python-multipart."""
+async def _extract_uploaded_file_and_fields(request: Request, default_name: str) -> tuple[str, bytes, dict[str, str]]:
+    """Read a multipart or raw uploaded file (bounded to 5 MB) plus text form fields without python-multipart."""
     max_bytes = 5 * 1024 * 1024 + 512 * 1024
     chunks: list[bytes] = []
     size = 0
@@ -54,16 +62,37 @@ async def _extract_uploaded_file(request: Request, default_name: str) -> tuple[s
     if "multipart/form-data" in ctype.lower():
         header = f"Content-Type: {ctype}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8")
         msg = BytesParser(policy=email_policy).parsebytes(header + body)
+        filename: str | None = None
+        file_payload: bytes | None = None
+        fields: dict[str, str] = {}
         for part in msg.iter_parts():
-            if part.get_param("name", header="content-disposition") in ("file", "upload"):
+            field_name = part.get_param("name", header="content-disposition")
+            if not field_name:
+                continue
+            if field_name in ("file", "upload") and file_payload is None:
                 payload = part.get_payload(decode=True) or b""
                 if len(payload) > 5 * 1024 * 1024:
                     raise HTTPException(status_code=413, detail="Uploaded file exceeds the 5 MB limit.")
-                return (part.get_filename() or default_name), payload
-        raise HTTPException(status_code=422, detail="Missing 'file' field in multipart upload.")
+                filename = part.get_filename() or default_name
+                file_payload = payload
+            else:
+                raw_val = part.get_payload(decode=True)
+                if isinstance(raw_val, bytes):
+                    fields[field_name] = raw_val.decode("utf-8", errors="replace")
+                elif isinstance(raw_val, str):
+                    fields[field_name] = raw_val
+        if file_payload is None:
+            raise HTTPException(status_code=422, detail="Missing 'file' field in multipart upload.")
+        return filename or default_name, file_payload, fields
     if len(body) > 5 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Uploaded file exceeds the 5 MB limit.")
-    return default_name, body
+    return default_name, body, {}
+
+
+async def _extract_uploaded_file(request: Request, default_name: str) -> tuple[str, bytes]:
+    """Read a multipart or raw uploaded file (bounded to 5 MB) without python-multipart."""
+    filename, payload, _ = await _extract_uploaded_file_and_fields(request, default_name)
+    return filename, payload
 
 
 @router.get("/import-template")
@@ -76,15 +105,48 @@ def download_import_template() -> Response:
     )
 
 
+@router.post("/import-preview")
+async def preview_bulk_import(request: Request) -> dict[str, object]:
+    """Inspect an uploaded .xlsx or .csv file and return its headers, sample rows, and suggested column mapping."""
+    filename, raw = await _extract_uploaded_file(request, "import.csv")
+    try:
+        headers, raw_rows = parse_raw_tabular_file(filename, raw)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    if not headers:
+        raise HTTPException(status_code=422, detail="No column headers found in the uploaded file.")
+    return {
+        "filename": filename,
+        "headers": headers,
+        "sample_rows": raw_rows[:5],
+        "total_rows": len(raw_rows),
+        "suggested_mapping": suggest_column_mapping(headers),
+        "target_fields": [{"key": f["key"], "label": f["label"], "required": f["required"]} for f in TARGET_IMPORT_FIELDS],
+    }
+
+
 @router.post("/import-bulk")
 async def import_bulk_vyapar(
     request: Request,
     conn: Annotated[PgConnection, Depends(get_db_connection)],
 ) -> dict[str, object]:
-    """Import Vyapar .xlsx or .csv rows directly into CRM and warranty records."""
-    filename, raw = await _extract_uploaded_file(request, "import.csv")
+    """Import .xlsx or .csv rows (with optional custom column mapping) into CRM and warranty records."""
+    filename, raw, fields = await _extract_uploaded_file_and_fields(request, "import.csv")
+    mapping_raw = (fields.get("mapping") or "").strip()
     try:
-        rows = parse_vyapar_file(filename, raw)
+        if mapping_raw:
+            try:
+                column_mapping = json.loads(mapping_raw)
+            except json.JSONDecodeError as error:
+                raise HTTPException(status_code=422, detail="Invalid column mapping JSON.") from error
+            if not isinstance(column_mapping, dict):
+                raise HTTPException(status_code=422, detail="Column mapping must be a JSON object.")
+            if not str(column_mapping.get("phone") or "").strip():
+                raise HTTPException(status_code=422, detail="Please map a column to Phone Number.")
+            _, raw_rows = parse_raw_tabular_file(filename, raw)
+            rows = apply_column_mapping(raw_rows, column_mapping)
+        else:
+            rows = parse_vyapar_file(filename, raw)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     return import_vyapar_rows(conn, rows)

@@ -86,3 +86,8 @@
   .crm-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .crm-quick-form { grid-template-columns: 1fr; }
 }
+
+.crm-mapper-section { margin-top: 12px; padding: 12px; border: 1px solid #e5e7eb; border-radius: 10px; background: #fafafa; }
+.crm-mapper-header, .crm-preview-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; }
+.crm-preview-header { margin-top: 14px; }
+.crm-mapping-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }

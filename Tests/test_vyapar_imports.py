@@ -171,3 +171,53 @@ def test_vyapar_pdf_parser_and_admin_import_endpoints(monkeypatch):
             assert len(sent) == 1
     finally:
         Admin_facing.app.dependency_overrides.clear()
+
+
+def test_custom_column_mapping_preview_and_direct_expiry_import(monkeypatch):
+    conn = _make_import_conn()
+    monkeypatch.setenv("ADMIN_API_TOKEN", "secret-token")
+
+    def override_db():
+        yield conn
+
+    Admin_facing.app.dependency_overrides[get_db_connection] = override_db
+    headers = {"Authorization": "Bearer secret-token"}
+    custom_csv = (
+        "Client Name,Mobile No,Product Plan,Valid Till,Fee\n"
+        "Aarav Mehta,+919820551122,Annual Care Plan,2027-03-15,4999\n"
+    ).encode("utf-8")
+    try:
+        with TestClient(Admin_facing.app) as client:
+            prev = client.post(
+                "/admin/crm/import-preview",
+                headers=headers,
+                files={"file": ("clients.csv", custom_csv, "text/csv")},
+            )
+            assert prev.status_code == 200
+            body = prev.json()
+            assert body["headers"] == ["Client Name", "Mobile No", "Product Plan", "Valid Till", "Fee"]
+            assert body["total_rows"] == 1
+            assert body["suggested_mapping"]["phone"] == "Mobile No"
+            assert body["suggested_mapping"]["expiry_date"] == "Valid Till"
+
+            mapping = {
+                "customer_name": "Client Name",
+                "phone": "Mobile No",
+                "item_or_device": "Product Plan",
+                "expiry_date": "Valid Till",
+                "total_amount": "Fee",
+            }
+            import json
+            res = client.post(
+                "/admin/crm/import-bulk",
+                headers=headers,
+                files={"file": ("clients.csv", custom_csv, "text/csv")},
+                data={"mapping": json.dumps(mapping)},
+            )
+            assert res.status_code == 200
+            assert res.json()["rows_processed"] == 1
+            inv_insert = [q for q in conn.cur.queries if q[0].startswith("insert into crm_invoices")]
+            assert inv_insert, "Expected crm_invoices insert"
+            assert str(inv_insert[-1][1][9]) == "2027-03-15"
+    finally:
+        Admin_facing.app.dependency_overrides.clear()

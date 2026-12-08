@@ -366,6 +366,61 @@ def get_simulator_inbox(
         and isinstance(msg.get("content"), str)
         and msg["content"].strip()
     ]
+    if isinstance(conn, PgConnection) and profile.get("warranty_expires_at"):
+        try:
+            exp_date = date.fromisoformat(str(profile["warranty_expires_at"])[:10])
+        except ValueError:
+            exp_date = None
+        if exp_date is not None:
+            expiry_text = exp_date.strftime("%d/%m/%Y")
+            days_remaining = int(profile.get("days_remaining", (exp_date - sim_date).days))
+            has_warranty_msg = any(
+                m.get("simulated_date") == sim_date.isoformat()
+                and "warranty" in m["content"].lower()
+                for m in messages
+            )
+            if not has_warranty_msg:
+                cust_name = str(profile.get("customer_name") or "Customer")
+                device_model = str(profile.get("device_model") or "Laptop")
+                if days_remaining > 0:
+                    w_text, w_buttons = render_template(
+                        "warranty_reminder",
+                        {
+                            "customer_name": cust_name,
+                            "device_model": device_model,
+                            "days_remaining": days_remaining,
+                            "expiry": expiry_text,
+                        },
+                        conn=conn,
+                    )
+                elif days_remaining == 0:
+                    w_text, w_buttons = render_template(
+                        "warranty_expired",
+                        {
+                            "customer_name": cust_name,
+                            "device_model": device_model,
+                            "expiry": expiry_text,
+                        },
+                        conn=conn,
+                    )
+                else:
+                    w_text = (
+                        f"Hi {cust_name}, your warranty for {device_model} expired on {expiry_text}. "
+                        "Tap Schedule below if you'd like to book a checkup or service!"
+                    )
+                    w_buttons = [{"id": "schedule_checkup", "title": "📅 Schedule"}]
+                messages.append(
+                    {
+                        "id": f"auto-warranty-{sim_date.isoformat()}",
+                        "role": "assistant",
+                        "content": w_text,
+                        "sender": "bot",
+                        "channel": "simulator",
+                        "timestamp": None,
+                        "simulated_date": sim_date.isoformat(),
+                        "buttons": w_buttons,
+                    }
+                )
     welcome_text, welcome_buttons = render_template(
         "first_message",
         {"customer_name": profile.get("customer_name") or "there"},

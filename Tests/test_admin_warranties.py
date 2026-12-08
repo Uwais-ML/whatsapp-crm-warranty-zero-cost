@@ -225,3 +225,51 @@ def test_twilio_test_message_rejects_non_milestone_dates(monkeypatch):
 
     assert error.value.status_code == 409
     assert sent == []
+
+
+def test_expiry_occasions_save_and_custom_message_rendering(monkeypatch):
+    from Backend.admin_warranties import ExpiryOccasionInput, ExpiryOccasionsPayload, save_expiry_occasions_endpoint
+
+    connection = FakeWarrantyAdminConnection(
+        [
+            (1, 10, "14155550101", "14155550101", "Asha", "INV-1", date(2029, 7, 11), "Annual Plan", 6, date(2030, 1, 11), None),
+        ]
+    )
+    saved = save_expiry_occasions_endpoint(
+        ExpiryOccasionsPayload(
+            occasions=[
+                ExpiryOccasionInput(
+                    id="occ_vip_10",
+                    name="VIP Early Renewal",
+                    days_offset=10,
+                    message_template="Hey {customer_name}, {occasion_name} for {device_model} on {expiry}!",
+                    enabled=True,
+                ),
+                ExpiryOccasionInput(
+                    id="occ_after_7",
+                    name="Win-back Follow-up",
+                    days_offset=-7,
+                    message_template="Hi {customer_name}, your {device_model} expired {days_since_expiry} days ago ({expiry}).",
+                    enabled=True,
+                ),
+            ]
+        ),
+        connection,
+    )
+    assert saved["reminder_days"] == [10]
+
+    # Mock get_reminder_occasions so FakeWarrantyAdminConnection returns the custom occasions
+    monkeypatch.setattr(
+        "Database.warranty_service.get_reminder_occasions",
+        lambda _conn: saved["occasions"],
+    )
+    res_before = simulate_warranty_day(SimulationInput(simulation_date=date(2030, 1, 1)), connection)
+    assert len(res_before["events"]) == 1
+    assert res_before["events"][0]["occasion_name"] == "VIP Early Renewal"
+    assert res_before["events"][0]["message"] == "Hey Asha, VIP Early Renewal for Annual Plan on 11/01/2030!"
+
+    res_after = simulate_warranty_day(SimulationInput(simulation_date=date(2030, 1, 18)), connection)
+    assert len(res_after["events"]) == 1
+    assert res_after["events"][0]["days_remaining"] == -7
+    assert res_after["events"][0]["occasion_name"] == "Win-back Follow-up"
+    assert res_after["events"][0]["message"] == "Hi Asha, your Annual Plan expired 7 days ago (11/01/2030)."

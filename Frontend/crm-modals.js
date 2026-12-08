@@ -35,7 +35,67 @@ async function runWithSubmitLock(form, task) {
 
 export function setupCrmModals({ onRefresh }) {
   const bulkForm = document.getElementById("crmBulkImportForm");
+  const bulkFileInput = document.getElementById("crmBulkFileInput");
+  const bulkMapperSection = document.getElementById("crmColumnMapperSection");
+  const bulkSummary = document.getElementById("crmImportFileSummary");
+  const bulkMappingGrid = document.getElementById("crmColumnMappingGrid");
+  const bulkPreviewWrap = document.getElementById("crmImportPreviewWrap");
   const bulkResult = document.getElementById("crmBulkImportResult");
+  let previewState = null;
+
+  function renderImportPreviewTable() {
+    if (!bulkPreviewWrap || !previewState) return;
+    const { sample_rows: sampleRows, target_fields: targetFields, mapping } = previewState;
+    const activeFields = targetFields.filter((f) => mapping[f.key]);
+    if (!activeFields.length || !sampleRows.length) {
+      bulkPreviewWrap.innerHTML = '<p class="muted small-text">Map at least Phone Number to preview extracted rows.</p>';
+      return;
+    }
+    const headerHtml = activeFields.map((f) => `<th>${escapeHtml(f.label)}</th>`).join("");
+    const bodyHtml = sampleRows.map((row) => {
+      const cells = activeFields.map((f) => `<td>${escapeHtml(String(row[mapping[f.key]] ?? ""))}</td>`).join("");
+      return `<tr>${cells}</tr>`;
+    }).join("");
+    bulkPreviewWrap.innerHTML = `<table class="warranty-table" style="min-width:0;"><thead><tr>${headerHtml}</tr></thead><tbody>${bodyHtml}</tbody></table>`;
+  }
+
+  function renderColumnMapper(preview) {
+    previewState = {
+      headers: preview.headers || [],
+      sample_rows: preview.sample_rows || [],
+      total_rows: preview.total_rows || 0,
+      target_fields: preview.target_fields || [],
+      mapping: { ...(preview.suggested_mapping || {}) },
+    };
+    if (bulkSummary) {
+      bulkSummary.textContent = `${preview.filename || "file"} · ${previewState.total_rows} row(s) · ${previewState.headers.length} column(s)`;
+    }
+    if (bulkMappingGrid) {
+      const optionsHtml = ['<option value="">-- Not mapped --</option>', ...previewState.headers.map((h) => `<option value="${escapeHtml(h)}">${escapeHtml(h)}</option>`)].join("");
+      bulkMappingGrid.innerHTML = previewState.target_fields.map((field) => {
+        const reqBadge = field.required ? ' <span style="color:#c62828;">*</span>' : "";
+        return `<label class="field"><span>${escapeHtml(field.label)}${reqBadge}</span><select data-map-field="${escapeHtml(field.key)}">${optionsHtml}</select></label>`;
+      }).join("");
+      bulkMappingGrid.querySelectorAll("select[data-map-field]").forEach((sel) => {
+        const key = sel.dataset.mapField;
+        sel.value = previewState.mapping[key] || "";
+        sel.addEventListener("change", () => {
+          previewState.mapping[key] = sel.value;
+          renderImportPreviewTable();
+        });
+      });
+    }
+    renderImportPreviewTable();
+    bulkMapperSection?.classList.remove("hidden");
+  }
+
+  function resetBulkImporter() {
+    previewState = null;
+    if (bulkResult) bulkResult.textContent = "";
+    if (bulkMappingGrid) bulkMappingGrid.innerHTML = "";
+    if (bulkPreviewWrap) bulkPreviewWrap.innerHTML = "";
+    bulkMapperSection?.classList.add("hidden");
+  }
   const gstForm = document.getElementById("crmGstPdfConfirmForm");
   const gstFileInput = document.getElementById("crmGstPdfFileInput");
   const tagRulesForm = document.getElementById("crmTagRulesForm");
@@ -59,20 +119,44 @@ export function setupCrmModals({ onRefresh }) {
     }
   });
 
+  bulkFileInput?.addEventListener("change", async () => {
+    const file = bulkFileInput.files?.[0];
+    resetBulkImporter();
+    if (!file) return;
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const preview = await adminFetch("/admin/crm/import-preview", { method: "POST", body });
+      renderColumnMapper(preview);
+      showToast("Columns detected. Review mapping and click Extract & Save.");
+    } catch (error) {
+      showToast(error.message, "error");
+    }
+  });
+
   bulkForm?.addEventListener("submit", (event) => {
     event.preventDefault();
-    const file = document.getElementById("crmBulkFileInput")?.files?.[0];
+    const file = bulkFileInput?.files?.[0];
     if (!file) return showToast("Select a .xlsx or .csv file first.", "error");
+    if (previewState && !String(previewState.mapping?.phone || "").trim()) {
+      return showToast("Please map a column to Phone Number.", "error");
+    }
     runWithSubmitLock(bulkForm, async () => {
       const body = new FormData();
       body.append("file", file);
+      if (previewState?.mapping) {
+        body.append("mapping", JSON.stringify(previewState.mapping));
+      }
       const res = await adminFetch("/admin/crm/import-bulk", { method: "POST", body });
       if (bulkResult) {
         const count = res.rows_processed ?? res.imported ?? 0;
-        bulkResult.innerHTML = `Imported <strong>${escapeHtml(String(count))}</strong> row(s) successfully.`;
+        const customers = res.customers_affected ?? 0;
+        const skipped = res.rows_skipped ?? 0;
+        bulkResult.innerHTML = `Imported <strong>${escapeHtml(String(count))}</strong> row(s) across <strong>${escapeHtml(String(customers))}</strong> customer(s)${skipped ? ` (${escapeHtml(String(skipped))} skipped)` : ""}.`;
       }
-      showToast("Bulk Vyapar import completed.");
+      showToast("Excel / CSV import completed.");
       bulkForm.reset();
+      resetBulkImporter();
       await onRefresh();
     });
   });
@@ -162,7 +246,7 @@ export function setupCrmModals({ onRefresh }) {
   });
 
   return {
-    openBulkImport: () => { if (bulkResult) bulkResult.textContent = ""; toggleModal("crmBulkImportModal", true); },
+    openBulkImport: () => { resetBulkImporter(); bulkForm?.reset(); toggleModal("crmBulkImportModal", true); },
     openGstPdf: (prefill = null) => { gstForm?.reset(); if (gstFileInput) gstFileInput.value = ""; populateGstForm(gstForm, prefill); toggleModal("crmGstPdfModal", true); },
     openTagRules: async () => {
       toggleModal("crmTagRulesModal", true);

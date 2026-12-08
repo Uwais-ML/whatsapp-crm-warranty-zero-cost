@@ -14,7 +14,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 import psycopg2
 from psycopg2.extensions import connection as PgConnection
 
-from Backend.templates_service import render_template
+from Backend.templates_service import render_template, render_template_text
 from Database.crm_stage_utils import canonical_whatsapp_phone
 from Database.warranty_service import (
     DEFAULT_WARRANTY_REMINDER_MILESTONES,
@@ -62,19 +62,23 @@ def build_warranty_message_with_buttons(
     warranty_expires_at: str,
     *,
     conn: Any | None = None,
+    occasion_message: str | None = None,
+    occasion_name: str | None = None,
 ) -> tuple[str, list[dict[str, str]]]:
-    """Render the live warranty reminder (or day-0 expired) template and its buttons."""
+    """Render the live warranty reminder (or custom occasion / day-0 expired) template and its buttons."""
     template_key = "warranty_expired" if days_remaining == 0 else "warranty_reminder"
-    return render_template(
-        template_key,
-        {
-            "customer_name": customer_name,
-            "device_model": device_model,
-            "days_remaining": days_remaining,
-            "expiry": warranty_expires_at,
-        },
-        conn=conn,
-    )
+    context = {
+        "customer_name": customer_name,
+        "device_model": device_model,
+        "days_remaining": days_remaining,
+        "days_since_expiry": abs(days_remaining) if days_remaining < 0 else 0,
+        "expiry": warranty_expires_at,
+        "occasion_name": occasion_name or "",
+    }
+    default_text, buttons = render_template(template_key, context, conn=conn)
+    if occasion_message and occasion_message.strip():
+        return render_template_text(occasion_message.strip(), context), buttons
+    return default_text, buttons
 
 
 def _urlopen_with_certifi_fallback(request: urllib.request.Request, timeout: int = 10):
@@ -342,6 +346,8 @@ def run_warranty_reminder_check(target_date: date | None = None) -> int:
                 days,
                 str(user["warranty_expires_at"]),
                 conn=conn if isinstance(conn, PgConnection) else None,
+                occasion_message=user.get("occasion_message"),
+                occasion_name=user.get("occasion_name"),
             )
             sent = (
                 send_whatsapp_message(
@@ -360,20 +366,23 @@ def run_warranty_reminder_check(target_date: date | None = None) -> int:
                 else:
                     mark_reminder_sent(str(user["phone_number"]), days)
                 if isinstance(conn, PgConnection):
-                    log_warranty_reminder_delivery(
-                        conn,
-                        invoice_id=int(invoice_id) if invoice_id is not None else None,
-                        customer_id=int(user["customer_id"]) if user.get("customer_id") is not None else None,
-                        phone_number=str(user["phone_number"]),
-                        customer_name=str(user["customer_name"]),
-                        device_model=str(user["device_model"]),
-                        warranty_expires_at=str(user.get("warranty_expires_at") or ""),
-                        days_remaining=days,
-                        message=msg,
-                        buttons=buttons,
-                        delivery_status="sent",
-                        channel=warranty_provider or os.getenv("WHATSAPP_PROVIDER", "meta"),
-                    )
+                    try:
+                        log_warranty_reminder_delivery(
+                            conn,
+                            invoice_id=int(invoice_id) if invoice_id is not None else None,
+                            customer_id=int(user["customer_id"]) if user.get("customer_id") is not None else None,
+                            phone_number=str(user["phone_number"]),
+                            customer_name=str(user["customer_name"]),
+                            device_model=str(user["device_model"]),
+                            warranty_expires_at=str(user.get("warranty_expires_at") or ""),
+                            days_remaining=days,
+                            message=msg,
+                            buttons=buttons,
+                            delivery_status="sent",
+                            channel=warranty_provider or os.getenv("WHATSAPP_PROVIDER", "meta"),
+                        )
+                    except Exception:
+                        logger.debug("Skipping reminder delivery log write.", exc_info=True)
                     _append_warranty_inbox_message(conn, user, msg, buttons)
                 sent_count += 1
     finally:
