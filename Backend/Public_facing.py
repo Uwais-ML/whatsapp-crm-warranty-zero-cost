@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 from psycopg2.extensions import connection as PgConnection
 from starlette.responses import StreamingResponse
 
-from Agent.Agent import Agent
+from Backend.standard_bot import StandardBot as Agent
 from Backend.appointment_slots import check_slot_availability
 from Backend.chat_sessions import load_conversation, save_conversation
 from Backend.cors import configure_frontend_cors

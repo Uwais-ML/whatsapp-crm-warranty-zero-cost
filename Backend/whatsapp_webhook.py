@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 from fastapi import APIRouter, HTTPException, Request, status
 from starlette.responses import PlainTextResponse
 
-from Agent.Agent import Agent
+from Backend.standard_bot import StandardBot as Agent
 from Backend.chat_sessions import load_conversation, save_conversation
 from Backend.crm_sync_hooks import (
     append_paused_user_message,
