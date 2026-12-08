@@ -8,10 +8,12 @@ const DAYS = [
   ["sunday", "Sun"],
 ];
 
+const _isLocalDevPort = ["5173", "5174"].includes(window.location.port) && ["localhost", "127.0.0.1"].includes(window.location.hostname);
+
 const state = {
   page: "overview",
-  publicUrl: localStorage.getItem("repairPublicApiUrl") || (["5173", "5174"].includes(window.location.port) ? "http://localhost:8000" : window.location.origin),
-  adminUrl: localStorage.getItem("repairAdminApiUrl") || "http://localhost:8001",
+  publicUrl: localStorage.getItem("repairPublicApiUrl") || (_isLocalDevPort ? "http://localhost:8000" : window.location.origin),
+  adminUrl: localStorage.getItem("repairAdminApiUrl") || (_isLocalDevPort ? "http://localhost:8001" : window.location.origin),
   adminToken: sessionStorage.getItem("repairAdminToken") || "",
   offers: [],
   today: null,

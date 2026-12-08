@@ -50,9 +50,16 @@ services:
     working_dir: /app
     volumes:
       - ./Frontend:/app/Frontend:ro
+      - ./Backend/frontend_server.py:/app/frontend_server.py:ro
+    environment:
+      PUBLIC_API_UPSTREAM: http://public-api:8000
+      ADMIN_API_UPSTREAM: http://admin-api:8001
     ports:
       - "5173:5173"
-    command: python3 -m http.server 5173 --directory Frontend
+    depends_on:
+      - public-api
+      - admin-api
+    command: python3 /app/frontend_server.py
 
 volumes:
   pgdata:

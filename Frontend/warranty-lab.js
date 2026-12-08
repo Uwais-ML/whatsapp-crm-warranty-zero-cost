@@ -36,7 +36,8 @@ function showToast(message, type = "success") {
 }
 
 async function adminRequest(path, options = {}) {
-  const base = (localStorage.getItem("repairAdminApiUrl") || "http://localhost:8001")
+  const isLocalDevPort = ["5173", "5174"].includes(window.location.port) && ["localhost", "127.0.0.1"].includes(window.location.hostname);
+  const base = (localStorage.getItem("repairAdminApiUrl") || (isLocalDevPort ? "http://localhost:8001" : window.location.origin))
     .replace(/\/+$/, "");
   const token = sessionStorage.getItem("repairAdminToken");
   if (!token) throw new Error("Add the admin API token in Settings before managing warranties.");

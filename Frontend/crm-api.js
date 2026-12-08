@@ -1,8 +1,8 @@
 export function getApiConfig() {
-  const portOrigin = window.location.port === "5173" ? "http://localhost:8000" : window.location.origin;
+  const isLocalDevPort = ["5173", "5174"].includes(window.location.port) && ["localhost", "127.0.0.1"].includes(window.location.hostname);
   return {
-    publicUrl: (localStorage.getItem("repairPublicApiUrl") || portOrigin).replace(/\/+$/, ""),
-    adminUrl: (localStorage.getItem("repairAdminApiUrl") || "http://localhost:8001").replace(/\/+$/, ""),
+    publicUrl: (localStorage.getItem("repairPublicApiUrl") || (isLocalDevPort ? "http://localhost:8000" : window.location.origin)).replace(/\/+$/, ""),
+    adminUrl: (localStorage.getItem("repairAdminApiUrl") || (isLocalDevPort ? "http://localhost:8001" : window.location.origin)).replace(/\/+$/, ""),
     adminToken: sessionStorage.getItem("repairAdminToken") || "",
   };
 }
