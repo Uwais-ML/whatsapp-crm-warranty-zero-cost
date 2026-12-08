@@ -52,6 +52,11 @@ class FrontendProxyHandler(SimpleHTTPRequestHandler):
     def log_message(self, format: str, *args) -> None:
         return
 
+    def end_headers(self) -> None:
+        if _select_upstream(self.path) is None:
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        super().end_headers()
+
     def _proxy(self, upstream_url: str) -> None:
         parsed = urlsplit(upstream_url)
         host = parsed.hostname or "127.0.0.1"
