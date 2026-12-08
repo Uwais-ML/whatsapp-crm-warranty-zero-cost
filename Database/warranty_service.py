@@ -4,6 +4,7 @@ import os
 from contextlib import nullcontext
 from datetime import date, timedelta
 from pathlib import Path
+import threading
 from typing import Any
 
 import psycopg2
@@ -16,6 +17,8 @@ from Database.crm_stage_utils import canonical_whatsapp_phone, phone_lookup_vari
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 DEFAULT_WARRANTY_REMINDER_MILESTONES = (10, 7, 4, 1)
+_PG_WARRANTY_SCHEMA_LOCK = threading.Lock()
+_PG_WARRANTY_SCHEMA_READY = False
 
 
 def _get_db_url() -> str:
@@ -140,6 +143,20 @@ def _migrate_legacy_user_warranties(connection: Any) -> None:
 
 def ensure_warranty_table(connection: Any) -> None:
     """Ensure unified CRM warranty columns, indexes, reminder settings, and logs exist."""
+    global _PG_WARRANTY_SCHEMA_READY
+    if isinstance(connection, PgConnection):
+        if _PG_WARRANTY_SCHEMA_READY:
+            return
+        with _PG_WARRANTY_SCHEMA_LOCK:
+            if _PG_WARRANTY_SCHEMA_READY:
+                return
+            _ensure_warranty_table_impl(connection)
+            _PG_WARRANTY_SCHEMA_READY = True
+        return
+    _ensure_warranty_table_impl(connection)
+
+
+def _ensure_warranty_table_impl(connection: Any) -> None:
     with connection.cursor() as cursor:
         cursor.execute(
             """
